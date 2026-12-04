@@ -1,6 +1,6 @@
 {
   "productName": "Lottery Lab",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "identifier": "com.elijah.lottery-lab",
   "build": {
     "beforeDevCommand": "npm run dev",

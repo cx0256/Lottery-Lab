@@ -1,15 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowLeft,
   CheckCircle2,
+  CheckSquare,
   Cloud,
   Copy,
+  Download,
   Edit3,
   Image as ImageIcon,
   RefreshCw,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import {
@@ -29,9 +33,11 @@ import {
   jcDeletePlan,
   jcGetLedger,
   jcSaveManualResult,
+  jcSavePlan,
   jcSyncResults,
   kl8DeleteBets,
   kl8GetLedger,
+  kl8SaveBet,
   kl8SaveManualDraw,
   kl8SyncDraws,
   type JcPlanDto,
@@ -99,6 +105,12 @@ function PocketUnifiedLedger(): JSX.Element {
     numbersText: "",
     topPrize: "",
   });
+  const [batchEditing, setBatchEditing] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [swipedKey, setSwipedKey] = useState<string | null>(null);
+  const [pendingDeleteKeys, setPendingDeleteKeys] = useState<string[] | null>(null);
+  const swipeStartRef = useRef<{ key: string; x: number; y: number } | null>(null);
+  const backupFileRef = useRef<HTMLInputElement | null>(null);
   const [toast, setToast] = useState("");
 
   const say = (msg: string) => {
@@ -401,31 +413,57 @@ function PocketUnifiedLedger(): JSX.Element {
         </section>
       )}
 
-      {/* 筛选标签 */}
+      {/* 筛选标签与批量编辑开关 */}
       <div className="space-y-2">
-        <div className="flex gap-1.5 overflow-x-auto">
-          {(
-            [
-              ["all", "全部彩种"],
-              ["happy8", "快乐8"],
-              ["football", "竞彩足球"],
-            ] as const
-          ).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setSourceFilter(k)}
-              className={cn(
-                "min-h-[34px] rounded-full border px-3 text-xs font-medium",
-                sourceFilter === k
-                  ? "border-primary bg-primary/12 font-semibold text-primary"
-                  : "border-border bg-card text-muted-foreground",
-              )}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex gap-1.5 overflow-x-auto">
+            {(
+              [
+                ["all", "全部彩种"],
+                ["happy8", "快乐8"],
+                ["football", "竞彩足球"],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => {
+                  setSourceFilter(k);
+                  setSelectedKeys([]);
+                  setSwipedKey(null);
+                }}
+                className={cn(
+                  "min-h-[34px] shrink-0 rounded-full border px-3 text-xs font-medium",
+                  sourceFilter === k
+                    ? "border-primary bg-primary/12 font-semibold text-primary"
+                    : "border-border bg-card text-muted-foreground",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setBatchEditing((prev) => !prev);
+              setSelectedKeys([]);
+              setSwipedKey(null);
+            }}
+            disabled={unifiedRows.length === 0 && !batchEditing}
+            className={cn(
+              "inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-semibold transition disabled:opacity-45",
+              batchEditing
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-border bg-card text-foreground",
+            )}
+          >
+            <CheckSquare className="h-3.5 w-3.5" aria-hidden />
+            {batchEditing ? "完成编辑" : "批量删除"}
+          </button>
         </div>
+
         <div className="flex gap-1.5 overflow-x-auto">
           {(
             [
@@ -438,9 +476,13 @@ function PocketUnifiedLedger(): JSX.Element {
             <button
               key={k}
               type="button"
-              onClick={() => setStatusFilter(k)}
+              onClick={() => {
+                setStatusFilter(k);
+                setSelectedKeys([]);
+                setSwipedKey(null);
+              }}
               className={cn(
-                "min-h-[32px] rounded-full border px-3 text-xs",
+                "min-h-[32px] shrink-0 rounded-full border px-3 text-xs",
                 statusFilter === k
                   ? "border-foreground bg-foreground text-background"
                   : "border-border bg-card text-muted-foreground",
@@ -452,99 +494,334 @@ function PocketUnifiedLedger(): JSX.Element {
         </div>
       </div>
 
+      {!batchEditing && unifiedRows.length > 0 && (
+        <p className="flex items-center gap-1.5 px-0.5 text-[11px] text-muted-foreground">
+          <ArrowLeft className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+          <span>左滑单条记录或点右侧垃圾桶可直接删除；点右上角「批量删除」可多选全选删除</span>
+        </p>
+      )}
+
       {/* 统一账本记录列表 */}
       {unifiedRows.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border bg-card p-8 text-center text-xs text-muted-foreground">
           当前筛选下暂无保存记录
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className={cn("space-y-2.5", batchEditing && "pb-20")}>
           {unifiedRows.map((row) => {
+            const rowKey = `${row.kind}:${row.id}`;
+            const isSwiped = !batchEditing && swipedKey === rowKey;
+            const isChecked = selectedKeys.includes(rowKey);
             const dateStr = new Date(row.time).toLocaleDateString("zh-CN", {
               month: "2-digit",
               day: "2-digit",
             });
-            if (row.kind === "happy8") {
-              return (
-                <button
-                  key={`kl8-${row.id}`}
-                  type="button"
-                  onClick={() => setSelectedKl8Bet(row.bet)}
-                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-card p-3.5 text-left shadow-sm transition active:bg-secondary/50"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="rounded bg-primary/12 px-1.5 py-0.5 text-[11px] font-bold text-primary">
-                        快乐8
-                      </span>
-                      <span className="font-mono text-sm font-bold">
-                        {row.bet.issue ? `${row.bet.issue}期` : "草稿·期号待确认"}
-                      </span>
-                    </div>
-                    <div className="font-mono text-xs text-muted-foreground">
-                      {dateStr} · {row.bet.rows.length}注 · {row.bet.rows.length * 2}元
-                    </div>
-                  </div>
-                  <span
-                    className={cn(
-                      "shrink-0 rounded-full px-2.5 py-1 text-xs font-bold",
-                      row.state === "won"
-                        ? "bg-emerald-100 text-emerald-900"
-                        : row.state === "pending"
-                          ? "bg-amber-100 text-amber-900"
-                          : "bg-muted text-muted-foreground",
-                    )}
-                  >
-                    {row.label}
-                  </span>
-                </button>
-              );
-            }
 
-            const p = row.plan;
-            const passText = p.legs.length === 1 ? "单关" : `${p.legs.length}串1`;
-            const mult = p.ticket?.multiple ?? p.multiple ?? 1;
+            const toggleRowCheck = () => {
+              setSelectedKeys((prev) =>
+                prev.includes(rowKey)
+                  ? prev.filter((k) => k !== rowKey)
+                  : [...prev, rowKey],
+              );
+            };
+
+            const onTouchStart = (e: React.TouchEvent) => {
+              if (batchEditing) return;
+              const t = e.touches[0];
+              if (!t) return;
+              swipeStartRef.current = { key: rowKey, x: t.clientX, y: t.clientY };
+            };
+
+            const onTouchEnd = (e: React.TouchEvent) => {
+              if (batchEditing || !swipeStartRef.current || swipeStartRef.current.key !== rowKey) {
+                return;
+              }
+              const t = e.changedTouches[0];
+              if (!t) return;
+              const dx = t.clientX - swipeStartRef.current.x;
+              const dy = Math.abs(t.clientY - swipeStartRef.current.y);
+              swipeStartRef.current = null;
+              if (dy > 40) return;
+              if (dx < -42) {
+                setSwipedKey(rowKey);
+              } else if (dx > 30 && swipedKey === rowKey) {
+                setSwipedKey(null);
+              }
+            };
+
             return (
-              <button
-                key={`jc-${row.id}`}
-                type="button"
-                onClick={() => setSelectedJcPlan(p)}
-                className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-card p-3.5 text-left shadow-sm transition active:bg-secondary/50"
+              <div
+                key={rowKey}
+                className="relative overflow-hidden rounded-xl border border-border bg-card shadow-sm"
+                onTouchStart={onTouchStart}
+                onTouchEnd={onTouchEnd}
               >
-                <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[11px] font-bold text-orange-900">
-                      竞彩足球
-                    </span>
-                    <span className="font-mono text-sm font-bold">
-                      {passText} · {mult}倍
-                    </span>
-                    {p.ticket && (
-                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-900">
-                        已确认票面
-                      </span>
-                    )}
-                  </div>
-                  <div className="truncate text-xs text-muted-foreground">
-                    {dateStr} · {p.legs.map((l) => l.home).join(" / ")}
-                  </div>
-                </div>
-                <span
+                {!batchEditing && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSwipedKey(null);
+                      setPendingDeleteKeys([rowKey]);
+                    }}
+                    className="absolute inset-y-0 right-0 z-0 flex w-20 flex-col items-center justify-center gap-1 bg-destructive text-xs font-bold text-destructive-foreground"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden />
+                    删除
+                  </button>
+                )}
+
+                <div
                   className={cn(
-                    "shrink-0 rounded-full px-2.5 py-1 text-xs font-bold",
-                    row.state === "won"
-                      ? "bg-emerald-100 text-emerald-900"
-                      : row.state === "pending"
-                        ? "bg-amber-100 text-amber-900"
-                        : "bg-muted text-muted-foreground",
+                    "relative z-10 flex items-center gap-2 bg-card p-3 transition-transform duration-200",
+                    isSwiped && "-translate-x-20",
                   )}
                 >
-                  {row.label}
-                </span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isSwiped) {
+                        setSwipedKey(null);
+                        return;
+                      }
+                      if (batchEditing) {
+                        toggleRowCheck();
+                        return;
+                      }
+                      if (row.kind === "happy8") {
+                        setSelectedKl8Bet(row.bet);
+                      } else {
+                        setSelectedJcPlan(row.plan);
+                      }
+                    }}
+                    className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {batchEditing && (
+                        <span
+                          aria-hidden
+                          className={cn(
+                            "grid h-5 w-5 shrink-0 place-items-center rounded border text-xs font-bold",
+                            isChecked
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border bg-background text-transparent",
+                          )}
+                        >
+                          ✓
+                        </span>
+                      )}
+                      {row.kind === "happy8" ? (
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="rounded bg-primary/12 px-1.5 py-0.5 text-[11px] font-bold text-primary">
+                              快乐8
+                            </span>
+                            <span className="font-mono text-sm font-bold">
+                              {row.bet.issue ? `${row.bet.issue}期` : "草稿·期号待确认"}
+                            </span>
+                          </div>
+                          <div className="font-mono text-xs text-muted-foreground">
+                            {dateStr} · {row.bet.rows.length}注 · {row.bet.rows.length * 2}元
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[11px] font-bold text-orange-900">
+                              竞彩足球
+                            </span>
+                            <span className="font-mono text-sm font-bold">
+                              {row.plan.legs.length === 1
+                                ? "单关"
+                                : `${row.plan.legs.length}串1`}{" "}
+                              · {row.plan.ticket?.multiple ?? row.plan.multiple ?? 1}倍
+                            </span>
+                            {row.plan.ticket && (
+                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-900">
+                                已确认票面
+                              </span>
+                            )}
+                          </div>
+                          <div className="truncate text-xs text-muted-foreground">
+                            {dateStr} · {row.plan.legs.map((l) => l.home).join(" / ")}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <span
+                      className={cn(
+                        "shrink-0 rounded-full px-2.5 py-1 text-xs font-bold",
+                        row.state === "won"
+                          ? "bg-emerald-100 text-emerald-900"
+                          : row.state === "pending"
+                            ? "bg-amber-100 text-amber-900"
+                            : "bg-muted text-muted-foreground",
+                      )}
+                    >
+                      {row.label}
+                    </span>
+                  </button>
+
+                  {!batchEditing && (
+                    <button
+                      type="button"
+                      aria-label="删除此条记录"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSwipedKey(null);
+                        setPendingDeleteKeys([rowKey]);
+                      }}
+                      className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive active:bg-destructive/15 active:text-destructive"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden />
+                    </button>
+                  )}
+                </div>
+              </div>
             );
           })}
         </div>
+      )}
+
+      {/* 批量编辑底部吸底操作栏 */}
+      {batchEditing && (
+        <div className="fixed inset-x-2 bottom-16 z-30 mx-auto flex max-w-2xl items-center justify-between gap-2 rounded-xl border border-border bg-card/95 p-3 shadow-xl backdrop-blur md:bottom-4">
+          <span className="text-xs font-medium">
+            已选 <strong className="font-mono text-primary">{selectedKeys.length}</strong> /{" "}
+            {unifiedRows.length} 条
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const allKeys = unifiedRows.map((r) => `${r.kind}:${r.id}`);
+                const allChecked =
+                  allKeys.length > 0 && allKeys.every((k) => selectedKeys.includes(k));
+                setSelectedKeys(allChecked ? [] : allKeys);
+              }}
+              className="min-h-[36px] rounded-lg border border-border px-3 text-xs font-medium"
+            >
+              {unifiedRows.length > 0 &&
+              unifiedRows.every((r) => selectedKeys.includes(`${r.kind}:${r.id}`))
+                ? "取消全选"
+                : "全选当前"}
+            </button>
+            <button
+              type="button"
+              disabled={selectedKeys.length === 0}
+              onClick={() => setPendingDeleteKeys(selectedKeys)}
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-destructive px-3.5 text-xs font-semibold text-destructive-foreground disabled:opacity-45"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden />
+              删除所选
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 记录备份与恢复管理卡片（对标原快乐8记录管理） */}
+      <section className="space-y-2.5 rounded-xl border border-border bg-card p-4 shadow-sm">
+        <div>
+          <h3 className="text-sm font-semibold">账本数据管理与备份</h3>
+          <p className="text-xs text-muted-foreground">
+            支持导出快乐8与竞彩足球完整 JSON 备份，或从旧备份文件一键恢复。
+          </p>
+        </div>
+        <input
+          ref={backupFileRef}
+          type="file"
+          accept="application/json,.json"
+          className="hidden"
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (!file) return;
+            try {
+              const raw = JSON.parse(await file.text()) as {
+                bets?: Kl8BetDto[];
+                happy8Bets?: Kl8BetDto[];
+                plans?: JcPlanDto[];
+                footballPlans?: JcPlanDto[];
+              };
+              const betsToRestore = raw.happy8Bets ?? raw.bets ?? [];
+              const plansToRestore = raw.footballPlans ?? raw.plans ?? [];
+              let restoredBets = 0;
+              let restoredPlans = 0;
+              for (const b of betsToRestore) {
+                if (b?.id && Array.isArray(b.rows) && b.rows.length > 0) {
+                  await kl8SaveBet(b);
+                  restoredBets++;
+                }
+              }
+              for (const p of plansToRestore) {
+                if (p?.id && Array.isArray(p.legs) && p.legs.length > 0) {
+                  await jcSavePlan(p);
+                  restoredPlans++;
+                }
+              }
+              await Promise.all([
+                queryClient.invalidateQueries({ queryKey: ["kl8"] }),
+                queryClient.invalidateQueries({ queryKey: ["jc"] }),
+              ]);
+              say(`恢复完成：快乐8 ${restoredBets} 条、竞彩足球 ${restoredPlans} 条`);
+            } catch (err) {
+              say(`备份文件解析失败：${(err as Error).message}`);
+            }
+          }}
+        />
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const payload = {
+                format: "pocket-unified-backup-v1",
+                exportedAt: new Date().toISOString(),
+                happy8Bets: kl8Query.data?.bets ?? [],
+                happy8Draws: kl8Query.data?.draws ?? {},
+                footballPlans: jcQuery.data?.plans ?? [],
+              };
+              const blob = new Blob([JSON.stringify(payload, null, 2)], {
+                type: "application/json;charset=utf-8",
+              });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = `选号簿备份-${new Date().toISOString().slice(0, 10)}.json`;
+              a.click();
+              window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+              say("已生成并下载本地账本备份");
+            }}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background py-2 text-xs font-medium"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden />
+            导出 JSON 备份
+          </button>
+          <button
+            type="button"
+            onClick={() => backupFileRef.current?.click()}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background py-2 text-xs font-medium"
+          >
+            <Upload className="h-3.5 w-3.5" aria-hidden />
+            恢复 JSON 备份
+          </button>
+        </div>
+      </section>
+
+      {/* 删除二次确认弹窗 */}
+      {pendingDeleteKeys && pendingDeleteKeys.length > 0 && (
+        <DeleteConfirmModal
+          targetKeys={pendingDeleteKeys}
+          onCancel={() => setPendingDeleteKeys(null)}
+          onDone={(msg) => {
+            setPendingDeleteKeys(null);
+            setSelectedKeys([]);
+            setBatchEditing(false);
+            queryClient.invalidateQueries({ queryKey: ["kl8"] });
+            queryClient.invalidateQueries({ queryKey: ["jc"] });
+            say(msg);
+          }}
+          onError={(err) => say(err)}
+        />
       )}
 
       {/* 快乐8票根详情抽屉 */}
@@ -1150,6 +1427,79 @@ function JcPlanDetailModal({
               删除方案
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DeleteConfirmModal({
+  targetKeys,
+  onCancel,
+  onDone,
+  onError,
+}: {
+  targetKeys: string[];
+  onCancel: () => void;
+  onDone: (message: string) => void;
+  onError: (message: string) => void;
+}): JSX.Element {
+  const happyIds = targetKeys
+    .filter((k) => k.startsWith("happy8:"))
+    .map((k) => k.slice("happy8:".length));
+  const footballIds = targetKeys
+    .filter((k) => k.startsWith("football:"))
+    .map((k) => k.slice("football:".length));
+
+  const detailParts: string[] = [];
+  if (happyIds.length > 0) detailParts.push(`快乐8 ${happyIds.length} 条`);
+  if (footballIds.length > 0) detailParts.push(`竞彩足球 ${footballIds.length} 条`);
+
+  const confirmMutation = useMutation({
+    mutationFn: async () => {
+      if (happyIds.length > 0) {
+        await kl8DeleteBets(happyIds);
+      }
+      for (const id of footballIds) {
+        await jcDeletePlan(id);
+      }
+    },
+    onSuccess: () => {
+      onDone(`已删除 ${detailParts.join("、")}`);
+    },
+    onError: (err) => {
+      onError(String(err));
+    },
+  });
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
+      <div className="w-full max-w-sm space-y-3 rounded-2xl bg-card p-5 shadow-2xl">
+        <h3 className="text-base font-bold">
+          {targetKeys.length === 1 ? "删除这条记录？" : "删除所选记录？"}
+        </h3>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          将从本机与已绑定的云端账本中移除{" "}
+          <strong className="text-foreground">{detailParts.join("、")}</strong>
+          ，删除后无法恢复（若需备份可先导出 JSON）。
+        </p>
+        <div className="flex gap-2 pt-1">
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={confirmMutation.isPending}
+            className="flex-1 rounded-lg border border-border py-2 text-xs font-medium"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            onClick={() => confirmMutation.mutate()}
+            disabled={confirmMutation.isPending}
+            className="flex-1 rounded-lg bg-destructive py-2 text-xs font-semibold text-destructive-foreground"
+          >
+            {confirmMutation.isPending ? "删除中…" : "确认删除"}
+          </button>
         </div>
       </div>
     </div>
