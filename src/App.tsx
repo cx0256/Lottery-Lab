@@ -9,10 +9,10 @@ import { WorldCupPage } from "@/pages/WorldCupPage";
 
 export default function App(): JSX.Element {
   return (
-    <div className="flex h-full min-h-screen w-full flex-col bg-background text-foreground md:flex-row">
+    <div className="flex min-h-[100dvh] w-full flex-col bg-background text-foreground md:flex-row">
       <Sidebar />
-      <main className="min-w-0 flex-1 overflow-auto">
-        <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-10">
+      <main className="min-w-0 flex-1 overflow-x-hidden">
+        <div className="mx-auto max-w-7xl px-3.5 pb-24 pt-4 sm:px-6 md:pb-10 md:pt-6 lg:px-8 lg:py-10">
           <Routes>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/history" element={<HistoryPage />} />

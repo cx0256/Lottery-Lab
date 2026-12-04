@@ -1,0 +1,107 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - dev
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CI: true
+
+jobs:
+  android-apk:
+    name: Build Android arm64 APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Setup Android SDK & NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Prepare signing keystore
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/lotterylab-release.jks"
+          keytool -genkeypair -v \
+            -keystore "$KEYSTORE_PATH" \
+            -alias lotterylab \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass lotterylab123 -keypass lotterylab123 \
+            -dname "CN=Lottery Lab, OU=Mobile, O=Personal, L=Beijing, S=BJ, C=CN"
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASSWORD=lotterylab123" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_ALIAS=lotterylab" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_PASSWORD=lotterylab123" >> "$GITHUB_ENV"
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build frontend & Android APK
+        run: npx tauri android build --apk --target aarch64
+
+      - name: Collect signed APK
+        run: |
+          mkdir -p dist-apk
+          APK_FILE=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | head -n 1)
+          if [ -z "$APK_FILE" ]; then
+            echo "No APK found!"
+            find src-tauri/gen/android/app/build/outputs -maxdepth 5 || true
+            exit 1
+          fi
+          echo "Found built APK: $APK_FILE"
+          cp "$APK_FILE" dist-apk/Lottery-Lab-mobile-arm64.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist-apk/Lottery-Lab-mobile-arm64.apk
+          ls -lh dist-apk/Lottery-Lab-mobile-arm64.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lottery-Lab-mobile-arm64-apk
+          path: dist-apk/Lottery-Lab-mobile-arm64.apk
+          if-no-files-found: error
+
+      - name: Publish mobile-latest Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view mobile-latest >/dev/null 2>&1; then
+            gh release upload mobile-latest dist-apk/Lottery-Lab-mobile-arm64.apk --clobber
+          else
+            gh release create mobile-latest dist-apk/Lottery-Lab-mobile-arm64.apk \
+              --prerelease \
+              --title "Lottery Lab 手机安卓版 (arm64)" \
+              --notes "基于 dev 分支移动端导航与触控适配自动构建的 Android arm64 直装包。"
+          fi

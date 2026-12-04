@@ -233,7 +233,7 @@ export function WorldCupPage(): JSX.Element {
         </div>
       ) : null}
 
-      <div className="grid gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <MetricCard
           icon={CalendarDays}
           label="比赛总数"
@@ -256,7 +256,7 @@ export function WorldCupPage(): JSX.Element {
         />
       </div>
 
-      <div className="flex flex-wrap gap-2 border-b border-border pb-2">
+      <div className="flex gap-1.5 overflow-x-auto border-b border-border pb-2 whitespace-nowrap">
         {TABS.map((tab) => (
           <button
             key={tab.key}
@@ -293,7 +293,7 @@ export function WorldCupPage(): JSX.Element {
                 当前显示 {filteredMatches.length} / {matches.length} 场
               </div>
             </div>
-            <div className="max-h-[calc(100vh-270px)] space-y-2 overflow-auto pr-1">
+            <div className="max-h-[280px] space-y-2 overflow-auto pr-1 lg:max-h-[calc(100vh-270px)]">
               {filteredMatches.map((match) => (
                 <button
                   type="button"

@@ -320,7 +320,7 @@ function RunRow({ run }: { run: BacktestRunDto }): JSX.Element {
   };
   return (
     <li className="space-y-3 rounded-md border border-border p-4">
-      <header className="flex items-start justify-between gap-3">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <div className="text-sm font-medium">
             {run.lottery_type === "ssq" ? "双色球" : "大乐透"} ·{" "}
@@ -351,38 +351,52 @@ function RunRow({ run }: { run: BacktestRunDto }): JSX.Element {
         </div>
       </header>
       {rankings.length > 0 && (
-        <table className="w-full text-xs">
-          <thead className="text-muted-foreground">
-            <tr>
-              <th className="text-left">策略</th>
-              <th className="text-right">样本</th>
-              <th className="text-right">至少命中率</th>
-              <th className="text-right">主区均值</th>
-              <th className="text-right">副区均值</th>
-              <th className="text-right">命中效率</th>
-              <th className="text-right">平均评分</th>
-              <th className="text-right">总投入</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rankings.map((row) => (
-              <tr key={row.strategy} className="border-t border-border">
-                <td className="py-1.5">{strategyLabel(row.strategy)}</td>
-                <td className="py-1.5 text-right">{row.sample_count}</td>
-                <td className="py-1.5 text-right">{formatPercent(row.any_hit_rate)}</td>
-                <td className="py-1.5 text-right">
-                  {formatNumber(row.avg_primary_hits ?? legacyAverage(row.primary_hits_total, row.sample_count))}
-                </td>
-                <td className="py-1.5 text-right">
-                  {formatNumber(row.avg_secondary_hits ?? legacyAverage(row.secondary_hits_total, row.sample_count))}
-                </td>
-                <td className="py-1.5 text-right">{formatNumber(row.hit_efficiency ?? 0)}</td>
-                <td className="py-1.5 text-right">{row.avg_score.toFixed(2)}</td>
-                <td className="py-1.5 text-right">{row.total_spend ?? "-"}</td>
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="回测策略对比表"
+          className="overflow-x-auto rounded-md border border-border"
+        >
+          <table className="w-full min-w-[540px] border-separate border-spacing-0 text-xs">
+            <thead className="bg-muted/60 text-muted-foreground">
+              <tr>
+                <th scope="col" className="sticky left-0 z-10 bg-muted px-2.5 py-2 text-left font-medium">
+                  策略
+                </th>
+                <th scope="col" className="px-2 py-2 text-right font-medium whitespace-nowrap">样本</th>
+                <th scope="col" className="px-2 py-2 text-right font-medium whitespace-nowrap">至少命中率</th>
+                <th scope="col" className="px-2 py-2 text-right font-medium whitespace-nowrap">主区均值</th>
+                <th scope="col" className="px-2 py-2 text-right font-medium whitespace-nowrap">副区均值</th>
+                <th scope="col" className="px-2 py-2 text-right font-medium whitespace-nowrap">命中效率</th>
+                <th scope="col" className="px-2 py-2 text-right font-medium whitespace-nowrap">平均评分</th>
+                <th scope="col" className="px-2.5 py-2 text-right font-medium whitespace-nowrap">总投入</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rankings.map((row) => (
+                <tr key={row.strategy} className="bg-card">
+                  <th
+                    scope="row"
+                    className="sticky left-0 z-10 border-t border-border bg-card px-2.5 py-2 text-left font-medium whitespace-nowrap"
+                  >
+                    {strategyLabel(row.strategy)}
+                  </th>
+                  <td className="border-t border-border px-2 py-2 text-right whitespace-nowrap">{row.sample_count}</td>
+                  <td className="border-t border-border px-2 py-2 text-right whitespace-nowrap">{formatPercent(row.any_hit_rate)}</td>
+                  <td className="border-t border-border px-2 py-2 text-right whitespace-nowrap">
+                    {formatNumber(row.avg_primary_hits ?? legacyAverage(row.primary_hits_total, row.sample_count))}
+                  </td>
+                  <td className="border-t border-border px-2 py-2 text-right whitespace-nowrap">
+                    {formatNumber(row.avg_secondary_hits ?? legacyAverage(row.secondary_hits_total, row.sample_count))}
+                  </td>
+                  <td className="border-t border-border px-2 py-2 text-right whitespace-nowrap">{formatNumber(row.hit_efficiency ?? 0)}</td>
+                  <td className="border-t border-border px-2 py-2 text-right whitespace-nowrap">{row.avg_score.toFixed(2)}</td>
+                  <td className="border-t border-border px-2.5 py-2 text-right whitespace-nowrap">{row.total_spend ?? "-"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </li>
   );

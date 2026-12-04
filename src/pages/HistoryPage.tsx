@@ -73,7 +73,7 @@ export function HistoryPage(): JSX.Element {
 
   return (
     <div className="space-y-5">
-      <header className="flex items-start justify-between gap-3">
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h2 className="text-2xl font-semibold tracking-tight">历史</h2>
           <p className="mt-2 text-sm text-muted-foreground">
@@ -176,8 +176,8 @@ function HistoryRow({
 }): JSX.Element {
   const lotteryLabel = rec.lottery_type === "ssq" ? "双色球" : "大乐透";
   return (
-    <li className="rounded-md border border-border p-4">
-      <div className="flex items-start justify-between gap-3">
+    <li className="rounded-md border border-border p-3.5 sm:p-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 gap-3">
           <input
             type="checkbox"
@@ -187,7 +187,7 @@ function HistoryRow({
             aria-label={`选择 ${rec.ticket_text}`}
           />
           <div className="min-w-0 space-y-1">
-            <div className="text-sm font-medium">
+            <div className="break-words font-mono text-sm font-medium">
               {rec.ticket_text}
             </div>
             <div className="text-xs text-muted-foreground">
@@ -198,7 +198,7 @@ function HistoryRow({
             </div>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center justify-end gap-2 pl-7 sm:pl-0">
           <ReviewBadge review={review} lotteryType={rec.lottery_type} />
           <button
             type="button"

@@ -12,9 +12,14 @@
 #   public *;
 #}
 
+# Keep Tauri JNI and WebView bridge classes
+-keep class app.tauri.** { *; }
+-keep class com.elijah.lottery_lab.** { *; }
+-dontwarn kotlin.**
+
 # Uncomment this to preserve the line number information for
 # debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+-keepattributes SourceFile,LineNumberTable
 
 # If you keep the line number information, uncomment this to
 # hide the original source file name.

@@ -68,10 +68,47 @@
   html,
   body,
   #root {
-    @apply h-full;
+    @apply min-h-[100dvh];
   }
 
   body {
     @apply bg-background text-foreground font-sans antialiased;
+    overflow-wrap: break-word;
+    overscroll-behavior-y: none;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  @media (max-width: 767px) {
+    input:not([type="checkbox"]):not([type="radio"]),
+    select,
+    textarea {
+      font-size: 16px;
+      min-height: 42px;
+    }
+
+    input[type="checkbox"],
+    input[type="radio"] {
+      width: 18px;
+      height: 18px;
+      min-height: 18px;
+    }
+
+    button {
+      min-height: 40px;
+    }
   }
 }

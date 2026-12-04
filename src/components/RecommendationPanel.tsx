@@ -61,8 +61,8 @@ export function RecommendationPanel(): JSX.Element {
   });
 
   return (
-    <section className="space-y-4 rounded-lg border border-border p-5">
-      <header className="flex items-start justify-between gap-3">
+    <section className="space-y-4 rounded-lg border border-border p-4 sm:p-5">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-lg font-semibold">生成推荐</h3>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -95,6 +95,23 @@ export function RecommendationPanel(): JSX.Element {
             "focus:outline-none focus:ring-2 focus:ring-ring",
           )}
         />
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            "双色球 20 元稳一点",
+            "双色球 10 元反热门",
+            "大乐透 15 元 追加 平衡",
+            "大乐透 20 元激进",
+          ].map((quickText) => (
+            <button
+              key={quickText}
+              type="button"
+              onClick={() => setUserRequest(quickText)}
+              className="rounded-full border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground transition-colors active:bg-accent"
+            >
+              {quickText}
+            </button>
+          ))}
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <PresetEditor
             form={presetForm}
