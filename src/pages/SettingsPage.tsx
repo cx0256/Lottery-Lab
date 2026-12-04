@@ -12,7 +12,9 @@ import {
   BrainCircuit,
   CheckCircle2,
   ChevronDown,
+  Cloud,
   KeyRound,
+  Link2Off,
   ListChecks,
   RefreshCw,
   Save,
@@ -25,6 +27,10 @@ import type { LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import {
+  cloudConnect,
+  cloudDisconnect,
+  cloudGetStatus,
+  cloudSyncAll,
   getAiSettings,
   listLlmModels,
   saveAiSettings,
@@ -35,6 +41,7 @@ import {
   type LlmConnectionTest,
 } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
+import { PromptsPage } from "@/pages/PromptsPage";
 
 const PROVIDER_PRESETS: { value: string; label: string; baseUrl: string; model: string }[] = [
   { value: "openai", label: "OpenAI Compatible", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
@@ -265,14 +272,49 @@ export function SettingsPage(): JSX.Element {
     connectionPending: connectionMutation.isPending,
   });
 
+  const [settingsSubTab, setSettingsSubTab] = useState<"main" | "prompts">("main");
+
   return (
     <div className="space-y-5">
-      <header>
-        <h2 className="text-2xl font-semibold tracking-tight">设置</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          切换模型服务、接口地址和模型，或更新接口密钥。密钥本地存储，不通过前端回显。
-        </p>
-      </header>
+      <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-card p-1 shadow-sm">
+        <button
+          type="button"
+          onClick={() => setSettingsSubTab("main")}
+          className={cn(
+            "min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm",
+            settingsSubTab === "main"
+              ? "bg-primary text-primary-foreground shadow-sm"
+              : "text-muted-foreground hover:bg-secondary",
+          )}
+        >
+          云端同步与模型设置
+        </button>
+        <button
+          type="button"
+          onClick={() => setSettingsSubTab("prompts")}
+          className={cn(
+            "min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm",
+            settingsSubTab === "prompts"
+              ? "bg-primary text-primary-foreground shadow-sm"
+              : "text-muted-foreground hover:bg-secondary",
+          )}
+        >
+          角色提示词编辑
+        </button>
+      </div>
+
+      {settingsSubTab === "prompts" ? (
+        <PromptsPage />
+      ) : (
+        <>
+          <CloudBridgeCard />
+
+          <header>
+            <h2 className="text-xl font-semibold tracking-tight">本地大模型设置</h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              用于双色球/大乐透本地解释与世界杯模块。密钥仅保存在本机，不通过前端回显。
+            </p>
+          </header>
 
       <form
         className="space-y-4 rounded-lg border border-border bg-card/70 p-5"
@@ -488,6 +530,8 @@ export function SettingsPage(): JSX.Element {
           </div>
         </div>
       </form>
+        </>
+      )}
     </div>
   );
 }
@@ -748,4 +792,160 @@ function getStatusText(input: {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function CloudBridgeCard(): JSX.Element {
+  const queryClient = useQueryClient();
+  const statusQuery = useQuery({
+    queryKey: ["cloud", "status"],
+    queryFn: cloudGetStatus,
+  });
+
+  const [baseUrl, setBaseUrl] = useState("https://happy-eight-pocket-pages.pages.dev");
+  const [credential, setCredential] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    if (statusQuery.data?.base_url) {
+      setBaseUrl(statusQuery.data.base_url);
+    }
+  }, [statusQuery.data?.base_url]);
+
+  const connectMutation = useMutation({
+    mutationFn: () => cloudConnect({ base_url: baseUrl, credential }),
+    onSuccess: (st) => {
+      setCredential("");
+      setNotice("已成功绑定云端 D1 账本并完成首次双向同步！");
+      queryClient.setQueryData(["cloud", "status"], st);
+      queryClient.invalidateQueries({ queryKey: ["kl8"] });
+      queryClient.invalidateQueries({ queryKey: ["jc"] });
+      queryClient.invalidateQueries({ queryKey: ["cloud"] });
+    },
+    onError: (err) => setNotice(errorMessage(err)),
+  });
+
+  const syncMutation = useMutation({
+    mutationFn: cloudSyncAll,
+    onSuccess: (res) => {
+      setNotice(res.message);
+      queryClient.invalidateQueries({ queryKey: ["cloud", "status"] });
+      queryClient.invalidateQueries({ queryKey: ["kl8"] });
+      queryClient.invalidateQueries({ queryKey: ["jc"] });
+    },
+    onError: (err) => setNotice(errorMessage(err)),
+  });
+
+  const disconnectMutation = useMutation({
+    mutationFn: cloudDisconnect,
+    onSuccess: (st) => {
+      setNotice("已断开云端连接，本地 SQLite 数据完好保留。");
+      queryClient.setQueryData(["cloud", "status"], st);
+      queryClient.invalidateQueries({ queryKey: ["kl8"] });
+      queryClient.invalidateQueries({ queryKey: ["jc"] });
+    },
+  });
+
+  const connected = Boolean(statusQuery.data?.connected);
+
+  return (
+    <section className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h2 className="flex items-center gap-2 text-lg font-semibold">
+            <Cloud className="h-5 w-5 text-primary" aria-hidden />
+            Cloudflare 云端账本与 AI 引擎同步
+          </h2>
+          <p className="mt-1 text-xs text-muted-foreground">
+            绑定后，快乐8选号、竞彩足球方案及云端 AI 三档预测自动与原网页端 D1 数据库双向互通。
+          </p>
+        </div>
+        <span
+          className={cn(
+            "shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold",
+            connected
+              ? "bg-emerald-100 text-emerald-900"
+              : "bg-secondary text-muted-foreground",
+          )}
+        >
+          {connected ? "已连接" : "纯本地模式"}
+        </span>
+      </div>
+
+      <p className="rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
+        {statusQuery.data?.message ?? "读取连接状态…"}
+        {statusQuery.data?.last_sync_at
+          ? ` · 最近同步：${statusQuery.data.last_sync_at}`
+          : ""}
+      </p>
+
+      <div className="grid gap-3 md:grid-cols-2">
+        <label className="flex flex-col gap-1 text-xs font-medium">
+          <span className="text-muted-foreground">云端服务地址</span>
+          <input
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+            placeholder="https://happy-eight-pocket-pages.pages.dev"
+            className={FIELD_CLASS}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-medium">
+          <span className="text-muted-foreground">
+            一次性启用链接 / 64位设备凭证
+          </span>
+          <input
+            type="password"
+            value={credential}
+            onChange={(e) => setCredential(e.target.value)}
+            placeholder={
+              connected
+                ? "已绑定长期设备凭证（如需更换可重新粘贴）"
+                : "粘贴 https://.../activate#... 或 64 位令牌"
+            }
+            className={FIELD_CLASS}
+          />
+        </label>
+      </div>
+
+      {notice && (
+        <p className="text-xs font-medium text-primary">{notice}</p>
+      )}
+
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {connected && (
+          <>
+            <button
+              type="button"
+              onClick={() => disconnectMutation.mutate()}
+              disabled={disconnectMutation.isPending}
+              className="inline-flex items-center gap-1.5 rounded-md border border-destructive/40 px-3 py-2 text-xs font-medium text-destructive"
+            >
+              <Link2Off className="h-3.5 w-3.5" aria-hidden />
+              断开云端
+            </button>
+            <button
+              type="button"
+              onClick={() => syncMutation.mutate()}
+              disabled={syncMutation.isPending}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary px-3.5 py-2 text-xs font-semibold"
+            >
+              <RefreshCw
+                className={cn("h-3.5 w-3.5", syncMutation.isPending && "animate-spin")}
+                aria-hidden
+              />
+              {syncMutation.isPending ? "双向同步中…" : "立即双向同步"}
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          onClick={() => connectMutation.mutate()}
+          disabled={connectMutation.isPending || !credential.trim()}
+          className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+        >
+          <Cloud className="h-3.5 w-3.5" aria-hidden />
+          {connectMutation.isPending ? "验证并同步中…" : "绑定并同步云端"}
+        </button>
+      </div>
+    </section>
+  );
 }

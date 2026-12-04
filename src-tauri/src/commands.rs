@@ -10,6 +10,11 @@ use tauri::State;
 use crate::backtest::{self, BacktestRunDto, BacktestRunInput, BacktestSampleDto};
 use crate::errors::{AppError, AppResult};
 use crate::llm;
+use crate::pocket_hub::{
+    self, CloudConnectInput, CloudProxyInput, CloudStatusDto, CloudSyncResultDto,
+    ConfirmTicketInput, JcLedgerDto, JcResultDto, Kl8BetDto, Kl8DrawDto, Kl8LedgerDto,
+    Kl8ManualDrawInput, Kl8SalesDto, ManualResultInput,
+};
 use crate::prompts::{self, PromptRecord};
 use crate::recommendation::{self, RecommendationInput, RecommendationOutput};
 use crate::reviews::{self, ReviewDto};
@@ -549,4 +554,126 @@ pub async fn cancel_worldcup_queue_job(
     job_id: i64,
 ) -> AppResult<bool> {
     worldcup::cancel_worldcup_queue_job(&state.pool, job_id).await
+}
+
+// --- Happy 8, Jingcai Football & Cloud Sync Hub ---------------------------
+
+#[tauri::command]
+pub async fn kl8_current_sales(state: State<'_, AppState>) -> AppResult<Kl8SalesDto> {
+    pocket_hub::kl8_current_sales(&state.pool).await
+}
+
+#[tauri::command]
+pub async fn kl8_sync_draws(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> AppResult<usize> {
+    pocket_hub::kl8_sync_draws_inner(&state.pool, limit.unwrap_or(120)).await
+}
+
+#[tauri::command]
+pub async fn kl8_get_ledger(state: State<'_, AppState>) -> AppResult<Kl8LedgerDto> {
+    pocket_hub::kl8_get_ledger(&state.pool).await
+}
+
+#[tauri::command]
+pub async fn kl8_save_bet(
+    state: State<'_, AppState>,
+    bet: Kl8BetDto,
+) -> AppResult<Kl8BetDto> {
+    pocket_hub::kl8_save_bet(&state.pool, bet).await
+}
+
+#[tauri::command]
+pub async fn kl8_delete_bets(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> AppResult<usize> {
+    pocket_hub::kl8_delete_bets(&state.pool, ids).await
+}
+
+#[tauri::command]
+pub async fn kl8_save_manual_draw(
+    state: State<'_, AppState>,
+    input: Kl8ManualDrawInput,
+) -> AppResult<Kl8DrawDto> {
+    pocket_hub::kl8_save_manual_draw(&state.pool, input).await
+}
+
+#[tauri::command]
+pub async fn jc_fetch_feed(state: State<'_, AppState>) -> AppResult<serde_json::Value> {
+    pocket_hub::jc_fetch_feed(&state.pool).await
+}
+
+#[tauri::command]
+pub async fn jc_get_ledger(state: State<'_, AppState>) -> AppResult<JcLedgerDto> {
+    pocket_hub::jc_get_ledger(&state.pool).await
+}
+
+#[tauri::command]
+pub async fn jc_save_plan(
+    state: State<'_, AppState>,
+    plan: serde_json::Value,
+) -> AppResult<serde_json::Value> {
+    pocket_hub::jc_save_plan(&state.pool, plan).await
+}
+
+#[tauri::command]
+pub async fn jc_confirm_ticket(
+    state: State<'_, AppState>,
+    input: ConfirmTicketInput,
+) -> AppResult<serde_json::Value> {
+    pocket_hub::jc_confirm_ticket(&state.pool, input).await
+}
+
+#[tauri::command]
+pub async fn jc_delete_plan(state: State<'_, AppState>, id: String) -> AppResult<bool> {
+    pocket_hub::jc_delete_plan(&state.pool, id).await
+}
+
+#[tauri::command]
+pub async fn jc_sync_results(
+    state: State<'_, AppState>,
+    dates: Vec<String>,
+) -> AppResult<usize> {
+    pocket_hub::jc_sync_results(&state.pool, dates).await
+}
+
+#[tauri::command]
+pub async fn jc_save_manual_result(
+    state: State<'_, AppState>,
+    input: ManualResultInput,
+) -> AppResult<JcResultDto> {
+    pocket_hub::jc_save_manual_result(&state.pool, input).await
+}
+
+#[tauri::command]
+pub async fn cloud_get_status(state: State<'_, AppState>) -> AppResult<CloudStatusDto> {
+    pocket_hub::cloud_get_status(&state.pool).await
+}
+
+#[tauri::command]
+pub async fn cloud_connect(
+    state: State<'_, AppState>,
+    input: CloudConnectInput,
+) -> AppResult<CloudStatusDto> {
+    pocket_hub::cloud_connect(&state.pool, input).await
+}
+
+#[tauri::command]
+pub async fn cloud_disconnect(state: State<'_, AppState>) -> AppResult<CloudStatusDto> {
+    pocket_hub::cloud_disconnect(&state.pool).await
+}
+
+#[tauri::command]
+pub async fn cloud_sync_all(state: State<'_, AppState>) -> AppResult<CloudSyncResultDto> {
+    pocket_hub::cloud_sync_all(&state.pool).await
+}
+
+#[tauri::command]
+pub async fn cloud_proxy(
+    state: State<'_, AppState>,
+    input: CloudProxyInput,
+) -> AppResult<serde_json::Value> {
+    pocket_hub::cloud_proxy(&state.pool, input).await
 }

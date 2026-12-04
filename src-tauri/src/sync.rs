@@ -62,6 +62,7 @@ impl SyncService {
         info!(target: "sync", "start sync_all limit={limit}");
         let ssq = self.sync_lottery("ssq", limit).await;
         let dlt = self.sync_lottery("dlt", limit).await;
+        let _ = crate::pocket_hub::kl8_sync_draws_inner(&self.pool, limit).await;
         let summary = SyncSummary { ssq, dlt };
         // Fire-and-log review: failure here shouldn't affect the sync
         // summary we return to the UI.

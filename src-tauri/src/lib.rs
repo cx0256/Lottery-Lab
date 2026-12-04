@@ -13,6 +13,7 @@ mod commands;
 mod db;
 mod errors;
 mod llm;
+mod pocket_hub;
 mod prompts;
 mod recommendation;
 mod reviews;
@@ -96,6 +97,24 @@ pub fn run() {
             commands::list_worldcup_source_health,
             commands::list_worldcup_queue_jobs,
             commands::cancel_worldcup_queue_job,
+            commands::kl8_current_sales,
+            commands::kl8_sync_draws,
+            commands::kl8_get_ledger,
+            commands::kl8_save_bet,
+            commands::kl8_delete_bets,
+            commands::kl8_save_manual_draw,
+            commands::jc_fetch_feed,
+            commands::jc_get_ledger,
+            commands::jc_save_plan,
+            commands::jc_confirm_ticket,
+            commands::jc_delete_plan,
+            commands::jc_sync_results,
+            commands::jc_save_manual_result,
+            commands::cloud_get_status,
+            commands::cloud_connect,
+            commands::cloud_disconnect,
+            commands::cloud_sync_all,
+            commands::cloud_proxy,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

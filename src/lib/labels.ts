@@ -3,6 +3,9 @@ export function strategyLabel(strategy: string | null | undefined): string {
     balanced: "平衡",
     anti_popular: "反热门",
     recency_fade: "弱化近期",
+    coverage_antipop: "选十覆盖+防撞号",
+    coverage_small: "均衡单重覆盖",
+    pure_random: "纯随机基线",
   };
   return labels[strategy ?? ""] ?? "未知策略";
 }

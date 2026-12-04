@@ -333,4 +333,51 @@ pub const INIT_SCHEMA_SQL: &str = r#"
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS happy8_bets (
+        id TEXT PRIMARY KEY,
+        issue TEXT,
+        draft INTEGER NOT NULL DEFAULT 0,
+        rows_json TEXT NOT NULL,
+        bet_time INTEGER NOT NULL,
+        synced INTEGER NOT NULL DEFAULT 0,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_happy8_bets_time ON happy8_bets (deleted, bet_time DESC);
+
+    CREATE TABLE IF NOT EXISTS happy8_draws (
+        issue TEXT PRIMARY KEY,
+        draw_date TEXT NOT NULL,
+        numbers_json TEXT NOT NULL,
+        top_prize REAL,
+        awards_json TEXT NOT NULL DEFAULT '{}',
+        awards_confirmed INTEGER NOT NULL DEFAULT 0,
+        manual INTEGER NOT NULL DEFAULT 0,
+        source_name TEXT,
+        updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS football_plans (
+        id TEXT PRIMARY KEY,
+        plan_json TEXT NOT NULL,
+        plan_time INTEGER NOT NULL,
+        synced INTEGER NOT NULL DEFAULT 0,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_football_plans_time ON football_plans (deleted, plan_time DESC);
+
+    CREATE TABLE IF NOT EXISTS football_results (
+        match_id TEXT PRIMARY KEY,
+        match_date TEXT,
+        home_score INTEGER NOT NULL,
+        away_score INTEGER NOT NULL,
+        half_home INTEGER,
+        half_away INTEGER,
+        status TEXT NOT NULL DEFAULT 'final',
+        manual INTEGER NOT NULL DEFAULT 0,
+        source_name TEXT,
+        updated_at INTEGER NOT NULL
+    );
 "#;

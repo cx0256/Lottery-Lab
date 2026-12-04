@@ -8,9 +8,11 @@ import { Download, Play } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { runBacktest } from "@/domain/backtesting";
+import { runHappy8Backtest } from "@/domain/happy8Prizes";
 import type { DrawRecord, StrategyName } from "@/domain/scoring";
 import {
   exportBacktest,
+  kl8SyncDraws,
   listBacktests,
   listDraws,
   saveBacktest,
@@ -38,9 +40,10 @@ const STRATEGIES: { value: StrategyName; label: string; hint: string }[] = [
   },
 ];
 
-type LotteryType = "ssq" | "dlt";
+type LotteryType = "kl8" | "ssq" | "dlt";
 
 const DEFAULT_REQUEST_BY_TYPE: Record<LotteryType, string> = {
+  kl8: "快乐8 20 元 选十覆盖",
   ssq: "双色球 20 元 平衡",
   dlt: "大乐透 20 元 追加 平衡",
 };
@@ -48,8 +51,8 @@ const DEFAULT_REQUEST_BY_TYPE: Record<LotteryType, string> = {
 export function BacktestsPage(): JSX.Element {
   const queryClient = useQueryClient();
   const [form, setForm] = useState({
-    lotteryType: "ssq" as LotteryType,
-    requestText: DEFAULT_REQUEST_BY_TYPE.ssq,
+    lotteryType: "kl8" as LotteryType,
+    requestText: DEFAULT_REQUEST_BY_TYPE.kl8,
     startIssue: "",
     endIssue: "",
     strategies: ["balanced", "anti_popular", "recency_fade"] as StrategyName[],
@@ -68,20 +71,68 @@ export function BacktestsPage(): JSX.Element {
 
   useEffect(() => {
     const draws = drawDefaultsQuery.data ?? [];
-    if (draws.length < 130 || form.startIssue || form.endIssue) return;
+    const minNeeded = form.lotteryType === "kl8" ? 10 : 130;
+    if (draws.length < minNeeded || form.startIssue || form.endIssue) return;
     const sorted = [...draws].sort(
       (a, b) => Number(b.issue) - Number(a.issue),
     );
     setForm((prev) => ({
       ...prev,
       endIssue: sorted[0]?.issue ?? prev.endIssue,
-      startIssue: sorted[29]?.issue ?? sorted[sorted.length - 1]?.issue ?? prev.startIssue,
+      startIssue: sorted[Math.min(29, sorted.length - 1)]?.issue ?? prev.startIssue,
     }));
-  }, [drawDefaultsQuery.data, form.endIssue, form.startIssue]);
+  }, [drawDefaultsQuery.data, form.endIssue, form.lotteryType, form.startIssue]);
 
   const runMutation = useMutation({
     mutationFn: async () => {
       setError(null);
+      if (form.lotteryType === "kl8") {
+        let draws = await listDraws("kl8", 500);
+        if (draws.length < 20) {
+          await kl8SyncDraws(120);
+          draws = await listDraws("kl8", 500);
+        }
+        const kl8Draws = draws
+          .map((d) => ({
+            issue: d.issue,
+            numbers: d.numbers.balls ?? [],
+          }))
+          .filter((d) => d.numbers.length === 20);
+        const budgetMatch = form.requestText.match(/(\d+)\s*(?:元|块)/);
+        const ticketsPerIssue = budgetMatch
+          ? Math.max(1, Math.min(20, Math.floor(Number(budgetMatch[1]) / 2)))
+          : 10;
+        const kl8Res = runHappy8Backtest({
+          draws: kl8Draws,
+          startIssue: form.startIssue,
+          endIssue: form.endIssue,
+          ticketsPerIssue,
+        });
+        const rankings = kl8Res.rankings.map((r) => ({
+          strategy: r.strategy,
+          sample_count: r.sample_count,
+          primary_hits_total: Math.round(r.avg_best_hits * r.sample_count),
+          secondary_hits_total: r.max_hits,
+          any_hit_rate: r.any_win_rate_pct,
+          avg_primary_hits: r.avg_best_hits,
+          avg_secondary_hits: r.max_hits,
+          hit_efficiency: r.return_rate_pct / 100,
+          avg_score: r.return_rate_pct,
+          total_spend: r.total_spend,
+        }));
+        return saveBacktest({
+          lottery_type: "kl8",
+          request_text: form.requestText,
+          start_issue: form.startIssue,
+          end_issue: form.endIssue,
+          strategies: kl8Res.rankings.map((r) => r.strategy),
+          summary: { sample_count: kl8Res.sampleCount, rankings },
+          config_snapshot: { ticketsPerIssue },
+          report_markdown: kl8Res.reportMarkdown,
+          samples: [],
+        });
+      }
+
       const draws = await listDraws(form.lotteryType, 1000);
       const history = draws
         .map(drawDtoToRecord)
@@ -171,6 +222,7 @@ export function BacktestsPage(): JSX.Element {
               }}
               className="rounded-md border border-border bg-background px-2 py-1.5"
             >
+              <option value="kl8">快乐8 · 选十（覆盖矩阵 vs 纯随机）</option>
               <option value="ssq">双色球</option>
               <option value="dlt">大乐透</option>
             </select>
@@ -208,6 +260,11 @@ export function BacktestsPage(): JSX.Element {
             />
           </label>
         </div>
+        {form.lotteryType === "kl8" ? (
+          <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+            快乐8回测将自动同台对比三种策略：<strong>选十覆盖+防撞号</strong>、<strong>均衡单重覆盖</strong> 与 <strong>纯随机基线</strong>（按 2026 官方选十固定奖级核算返奖率）。
+          </div>
+        ) : (
         <fieldset className="space-y-2">
           <legend className="text-sm text-muted-foreground">策略</legend>
           <div className="grid gap-2 md:grid-cols-3">
@@ -245,6 +302,7 @@ export function BacktestsPage(): JSX.Element {
             })}
           </div>
         </fieldset>
+        )}
         <div className="flex items-center justify-between">
           <div className="text-xs text-muted-foreground">
             {runMutation.isPending && "回测运行中…"}
@@ -253,7 +311,7 @@ export function BacktestsPage(): JSX.Element {
             type="submit"
             disabled={
               runMutation.isPending ||
-              form.strategies.length === 0 ||
+              (form.lotteryType !== "kl8" && form.strategies.length === 0) ||
               !form.startIssue ||
               !form.endIssue
             }
@@ -323,7 +381,12 @@ function RunRow({ run }: { run: BacktestRunDto }): JSX.Element {
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <div className="text-sm font-medium">
-            {run.lottery_type === "ssq" ? "双色球" : "大乐透"} ·{" "}
+            {run.lottery_type === "kl8"
+              ? "快乐8·选十"
+              : run.lottery_type === "ssq"
+                ? "双色球"
+                : "大乐透"}{" "}
+            ·{" "}
             {run.start_issue} → {run.end_issue}
           </div>
           <div className="text-xs text-muted-foreground">
@@ -416,6 +479,9 @@ function legacyAverage(total: number, count: number): number {
 }
 
 function drawDtoToRecord(draw: DrawDto): DrawRecord | null {
+  if (draw.lottery_type === "kl8") {
+    return null;
+  }
   const base = {
     lotteryType: draw.lottery_type,
     issue: draw.issue,

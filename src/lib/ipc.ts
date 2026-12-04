@@ -40,7 +40,7 @@ export interface SyncSummary {
 
 export interface DrawDto {
   id: number;
-  lottery_type: LotteryType;
+  lottery_type: LotteryType | "kl8";
   issue: string;
   draw_date: string;
   numbers: {
@@ -48,6 +48,7 @@ export interface DrawDto {
     blue?: number[];
     front?: number[];
     back?: number[];
+    balls?: number[];
   };
   source_name: string | null;
   source_url: string | null;
@@ -336,7 +337,7 @@ export interface QueueJobDto {
 
 export interface BacktestRunDto {
   id: number;
-  lottery_type: LotteryType;
+  lottery_type: LotteryType | "kl8";
   request_text: string;
   start_issue: string;
   end_issue: string;
@@ -360,7 +361,7 @@ export interface BacktestSampleDto {
 }
 
 export interface BacktestRunPayload {
-  lottery_type: LotteryType;
+  lottery_type: LotteryType | "kl8";
   request_text: string;
   start_issue: string;
   end_issue: string;
@@ -389,7 +390,7 @@ export function syncDraws(limit?: number): Promise<SyncSummary> {
 }
 
 export function listDraws(
-  lotteryType: LotteryType,
+  lotteryType: LotteryType | "kl8",
   limit?: number,
 ): Promise<DrawDto[]> {
   return invoke<DrawDto[]>("list_draws", { lotteryType, limit });
@@ -536,4 +537,205 @@ export function listWorldCupQueueJobs(limit?: number): Promise<QueueJobDto[]> {
 
 export function cancelWorldCupQueueJob(jobId: number): Promise<boolean> {
   return invoke<boolean>("cancel_worldcup_queue_job", { jobId });
+}
+
+// --- Happy 8, Jingcai Football & Cloud Sync Hub ---------------------------
+
+export interface Kl8SalesDto {
+  issue: string;
+  sale_end_time: string;
+  source: string;
+  estimated_deadline: boolean;
+  fetched_at: number;
+}
+
+export interface Kl8DrawDto {
+  issue: string;
+  date: string;
+  numbers: number[];
+  top: number | null;
+  awards: Record<string, number>;
+  awards_confirmed: boolean;
+  manual: boolean;
+  source: string | null;
+}
+
+export interface Kl8BetDto {
+  id: string;
+  issue: string | null;
+  draft: boolean;
+  rows: number[][];
+  time: number;
+  synced?: boolean;
+}
+
+export interface Kl8LedgerDto {
+  bets: Kl8BetDto[];
+  draws: Record<string, Kl8DrawDto>;
+  cloud_connected: boolean;
+  last_sync_at: string | null;
+}
+
+export interface JcResultDto {
+  matchId: string;
+  matchDate?: string | null;
+  home: number;
+  away: number;
+  halfHome?: number | null;
+  halfAway?: number | null;
+  status: string;
+  manual: boolean;
+  source?: string | null;
+}
+
+export interface JcPlanLeg {
+  matchId: string | number;
+  num: string;
+  home: string;
+  away: string;
+  league?: string;
+  matchDate?: string;
+  matchTime?: string;
+  kickoff: number;
+  market: "had" | "hhad" | "crs" | "ttg" | "hafu";
+  code: string;
+  label: string;
+  sp: number;
+  line: number;
+  single?: boolean;
+  allUp?: boolean;
+  reason?: string;
+  risk?: string;
+}
+
+export interface JcPlanDto {
+  id: string;
+  time: number;
+  legs: JcPlanLeg[];
+  multiple: number;
+  estimate?: number;
+  source?: string;
+  aiJobId?: string | null;
+  aiTier?: string | null;
+  model?: string | null;
+  provider?: string | null;
+  ticket?: {
+    legs: JcPlanLeg[];
+    multiple: number;
+    confirmedAt?: number;
+  } | null;
+  settlement?: Record<string, unknown>;
+}
+
+export interface JcLedgerDto {
+  plans: JcPlanDto[];
+  results: Record<string, JcResultDto>;
+  cloud_connected: boolean;
+}
+
+export interface CloudStatusDto {
+  base_url: string;
+  connected: boolean;
+  has_device_token: boolean;
+  last_sync_at: string | null;
+  message: string;
+}
+
+export interface CloudSyncResultDto {
+  happy8_bets_total: number;
+  happy8_draws_total: number;
+  football_plans_total: number;
+  synced_at: string;
+  message: string;
+}
+
+export function kl8CurrentSales(): Promise<Kl8SalesDto> {
+  return invoke<Kl8SalesDto>("kl8_current_sales");
+}
+
+export function kl8SyncDraws(limit?: number): Promise<number> {
+  return invoke<number>("kl8_sync_draws", { limit });
+}
+
+export function kl8GetLedger(): Promise<Kl8LedgerDto> {
+  return invoke<Kl8LedgerDto>("kl8_get_ledger");
+}
+
+export function kl8SaveBet(bet: Kl8BetDto): Promise<Kl8BetDto> {
+  return invoke<Kl8BetDto>("kl8_save_bet", { bet });
+}
+
+export function kl8DeleteBets(ids: string[]): Promise<number> {
+  return invoke<number>("kl8_delete_bets", { ids });
+}
+
+export function kl8SaveManualDraw(input: {
+  issue: string;
+  numbers: number[];
+  top?: number | null;
+}): Promise<Kl8DrawDto> {
+  return invoke<Kl8DrawDto>("kl8_save_manual_draw", { input });
+}
+
+export function jcFetchFeed(): Promise<Record<string, unknown>> {
+  return invoke<Record<string, unknown>>("jc_fetch_feed");
+}
+
+export function jcGetLedger(): Promise<JcLedgerDto> {
+  return invoke<JcLedgerDto>("jc_get_ledger");
+}
+
+export function jcSavePlan(plan: JcPlanDto): Promise<JcPlanDto> {
+  return invoke<JcPlanDto>("jc_save_plan", { plan });
+}
+
+export function jcConfirmTicket(input: {
+  id: string;
+  prices: number[];
+  multiple: number;
+}): Promise<JcPlanDto> {
+  return invoke<JcPlanDto>("jc_confirm_ticket", { input });
+}
+
+export function jcDeletePlan(id: string): Promise<boolean> {
+  return invoke<boolean>("jc_delete_plan", { id });
+}
+
+export function jcSyncResults(dates: string[]): Promise<number> {
+  return invoke<number>("jc_sync_results", { dates });
+}
+
+export function jcSaveManualResult(input: {
+  match_id: string;
+  full_score: string;
+  half_score?: string | null;
+}): Promise<JcResultDto> {
+  return invoke<JcResultDto>("jc_save_manual_result", { input });
+}
+
+export function cloudGetStatus(): Promise<CloudStatusDto> {
+  return invoke<CloudStatusDto>("cloud_get_status");
+}
+
+export function cloudConnect(input: {
+  base_url: string;
+  credential: string;
+}): Promise<CloudStatusDto> {
+  return invoke<CloudStatusDto>("cloud_connect", { input });
+}
+
+export function cloudDisconnect(): Promise<CloudStatusDto> {
+  return invoke<CloudStatusDto>("cloud_disconnect");
+}
+
+export function cloudSyncAll(): Promise<CloudSyncResultDto> {
+  return invoke<CloudSyncResultDto>("cloud_sync_all");
+}
+
+export function cloudProxy<T = unknown>(input: {
+  path: string;
+  method?: "GET" | "POST" | "DELETE";
+  body?: unknown;
+}): Promise<T> {
+  return invoke<T>("cloud_proxy", { input });
 }

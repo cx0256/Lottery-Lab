@@ -311,6 +311,7 @@ async function runPipeline(rawText: string): Promise<RecommendationOutput> {
 }
 
 function drawDtoToRecord(draw: DrawDto): DrawRecord | null {
+  if (draw.lottery_type === "kl8") return null;
   const base: DrawRecord = {
     lotteryType: draw.lottery_type,
     issue: draw.issue,
