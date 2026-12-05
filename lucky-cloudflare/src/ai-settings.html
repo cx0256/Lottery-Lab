@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f5f6fa">
+<title>模型设置 · AI 预测</title>
+<script src="./theme.js"></script>
+<script src="./session.js"></script>
+<link rel="stylesheet" href="./app-ui.css">
+</head>
+<body>
+<div class="app" data-nav="ai" data-title="模型设置">
+<header class="topbar">
+  <a class="icon-btn" href="./ai.html" aria-label="返回 AI 预测"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></a>
+  <h1>模型设置</h1>
+  <button class="icon-btn" id="refresh" aria-label="刷新设置"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/></svg></button>
+</header>
+
+<main class="page">
+<section class="card">
+  <h2>模型与联网配置</h2>
+  <p class="muted">添加服务商后选择预测模型。API Key 在服务端加密保存。</p>
+  <div id="state" class="muted" role="status">正在读取设置…</div>
+</section>
+
+<section class="card">
+  <div class="section-head">
+    <h2>我的 API 服务商</h2>
+    <button class="primary" id="add">添加 API</button>
+  </div>
+  <div id="providers" class="empty">暂无服务商</div>
+  <div id="defaultArea" hidden class="default-area">
+    <label for="defaultModel" class="muted">默认预测模型</label>
+    <div class="row mt-10">
+      <select id="defaultModel" class="default-select"></select>
+      <button id="saveDefault" class="alt">设为默认</button>
+    </div>
+  </div>
+</section>
+
+<section class="card" id="editor" hidden>
+  <h2 id="editorTitle">添加 API 服务商</h2>
+  <p class="muted">选择接口模板，填好地址和密钥后自动获取模型，再勾选想用的模型。</p>
+  <div class="quick">
+    <button class="alt" data-template="openai" aria-pressed="false">OpenAI</button>
+    <button class="alt" data-template="deepseek" aria-pressed="false">DeepSeek</button>
+    <button class="alt" data-template="anthropic" aria-pressed="false">Claude</button>
+    <button class="alt" data-template="gemini" aria-pressed="false">Gemini</button>
+    <button class="alt" data-template="custom" aria-pressed="false">自定义 / 中转</button>
+  </div>
+  <form id="providerForm">
+    <div class="form-grid">
+      <label class="field">服务商名称<input id="name" required maxlength="60" placeholder="例如：我的 DeepSeek"></label>
+      <label class="field">接口协议<select id="protocol"><option value="chat-completions">OpenAI 兼容 · Chat Completions</option><option value="responses">OpenAI · Responses</option><option value="anthropic">Anthropic · Messages</option><option value="gemini">Gemini · Generate Content</option></select></label>
+      <label class="field full">API 基础地址<input id="baseUrl" type="url" required placeholder="https://api.example.com/v1"><span id="endpointHint" class="help">填写到 /v1 等基础路径，不含 /chat/completions。</span></label>
+      <label class="field full">API Key<div class="key-wrap"><input id="apiKey" type="password" autocomplete="new-password" maxlength="8000" placeholder="填写服务商的 API Key"><button class="alt" id="toggleKey" type="button">显示</button></div><span id="keyHint" class="help">密钥不会保存在浏览器本地。</span></label>
+      <div class="full">
+        <div class="row spread"><span class="field-inline">模型列表</span><button type="button" class="alt" id="fetchModels">获取模型列表</button></div>
+        <p class="model-feedback" id="modelFeedback" role="status">填好 API 地址和密钥，离开输入框后会自动获取，也可点击上方按钮。</p>
+        <div id="modelCatalog" class="model-catalog" hidden>
+          <input type="search" id="modelFilter" class="model-search" aria-label="搜索模型名称或 ID" placeholder="搜索模型名称或 ID">
+          <div id="modelResults" class="model-results"></div>
+          <div class="model-tools">
+            <button type="button" class="alt" id="selectModels">选择搜索结果</button>
+            <button type="button" class="alt" id="clearModels">清空选择</button>
+            <span class="muted" id="catalogCount"></span>
+          </div>
+        </div>
+        <div id="selectedModels" class="chips selected-models"></div>
+        <div class="model-count" id="modelCount">尚未选择模型</div>
+        <details id="manualModels">
+          <summary>接口不支持获取？手动填写模型</summary>
+          <label class="field"><textarea id="models" spellcheck="false" placeholder="每行一个模型 ID，可用 | 添加显示名称&#10;model-id | 我的常用模型"></textarea></label>
+        </details>
+      </div>
+      <label class="field full">联网资料来源<select id="searchMode"><option value="external">独立检索 API（下方配置 Tavily）</option><option value="native">模型 / 服务商自带联网</option></select><span class="help">DeepSeek 官方接口会复用此 API Key 调用 Search / Fetch，再交给模型分析，无需另配 Tavily。其他服务商按其实际联网方式调用。</span></label>
+    </div>
+
+    <details>
+      <summary>高级设置</summary>
+      <div class="form-grid">
+        <label class="field">最大输出 Token<input type="number" id="maxTokens" min="1000" max="64000" value="12000" required></label>
+        <label class="field">接口超时（秒）<input type="number" id="timeoutSeconds" min="30" max="600" value="180" required></label>
+        <label class="field full" id="versionField" hidden>Anthropic API 版本<input id="apiVersion" value="2023-06-01" pattern="\d{4}-\d{2}-\d{2}"></label>
+        <label class="check full"><input id="structuredOutput" type="checkbox">发送严格 JSON Schema（仅在接口支持时开启）</label>
+      </div>
+    </details>
+
+    <details id="nativeSearchFields" hidden>
+      <summary>服务商联网参数（可选）</summary>
+      <p class="muted">兼容聊天接口默认使用服务商内置的联网能力，不强制发送 Responses 工具。若服务商要求额外开关，按其文档填写 JSON；内置联网无需开关时留空即可。其他协议默认发送对应的搜索工具，也可在此覆盖。</p>
+      <label class="field">附加到请求的联网参数<textarea id="nativeSearchOptions" spellcheck="false" placeholder='例如服务商要求 enable_search 时：&#10;{"enable_search": true}'></textarea></label>
+    </details>
+
+    <details id="deepseekFields" hidden>
+      <summary>DeepSeek 思考设置</summary>
+      <label class="field">思考强度<select id="reasoningEffort"><option value="low">低（默认，兼顾分析与完整输出）</option><option value="high">高</option><option value="max">最高</option><option value="none">关闭额外思考</option></select><span class="help">思考和最终结果共用输出上限。高强度分析多场比赛时，可增加高级设置里的最大输出 Token。</span></label>
+    </details>
+
+    <label class="check mt-12"><input id="enabled" type="checkbox" checked>启用此服务商</label>
+    <div id="formError" class="danger form-error" role="status"></div>
+    <div class="actions actions--end">
+      <button type="button" class="alt" id="cancelEdit">取消</button>
+      <button class="primary" id="saveProvider">保存 API 配置</button>
+    </div>
+  </form>
+</section>
+
+<section class="card" id="searchConfig">
+  <h2>独立联网检索</h2>
+  <p class="muted">用于不自带联网的模型：先获取比赛资料正文，再交给所选模型分析。支持 Tavily Search 及其兼容接口，模型和检索分别由各自服务商计费。</p>
+  <form id="searchForm">
+    <label class="field">检索 API 基础地址<input id="searchUrl" type="url" value="https://api.tavily.com" required></label>
+    <label class="field">检索 API Key<input id="searchKey" type="password" autocomplete="new-password" maxlength="8000" placeholder="填写 Tavily API Key"><span id="searchKeyHint" class="help">尚未配置</span></label>
+    <label class="check"><input id="clearSearch" type="checkbox">移除已保存的检索密钥</label>
+    <div class="actions actions--end">
+      <a class="alt" href="./ai.html">返回 AI 预测</a>
+      <button class="primary" id="saveSearch">保存检索配置</button>
+    </div>
+  </form>
+</section>
+
+<section class="card" id="accountSlot">
+  <h2>账号</h2>
+  <p class="muted">退出后需要重新使用访问密码或启用链接登录。</p>
+</section>
+
+<p class="muted page-note">保存配置不会自动测试接口。回到 AI 预测页选择模型和比赛后，再开始生成方案。</p>
+</main>
+
+<p id="toast" role="status"></p>
+</div>
+
+<script src="./app-shell.js"></script>
+
+<script>
+const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let config={providers:[],settings:{search:{}}},token='',editing='',toastTimer,deletePending='';
+let modelCatalog=[],catalogRequest=0,modelLoading=false,modelFetchTimer=null,autoSignature='';
+const protocols={'chat-completions':'Chat Completions',responses:'Responses',anthropic:'Anthropic Messages',gemini:'Gemini'};
+function say(s){$('toast').textContent=s;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').textContent='',5000)}
+async function api(path,body){
+ if(!token&&path!=='./ai-config'&&path!=='./ai-status'){await load();if(!token)throw Error('配置服务暂不可用，请点顶部"重试"后再试')}
+ const r=await fetch(path,{cache:'no-store',...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':token},body:JSON.stringify(body)})});
+ let d;try{d=await r.json()}catch{throw Error('API 设置服务尚未部署，请使用新版网页服务')}
+ if(!r.ok)throw Error(d.error||'暂时无法保存');
+ if(body!==undefined&&(path==='./ai-providers'||path==='./ai-settings'||path.endsWith('/delete')))try{localStorage.setItem('football-ai-config-updated-v1',String(Date.now()))}catch{}
+ return d}
+function render(){
+ const s=config.settings||{},providers=config.providers||[];$('state').textContent=config.message;$('state').className=config.storageReady?'muted':'notice';
+ $('providers').className='';$('providers').innerHTML=providers.map(p=>'<article class="provider"><div class="row spread"><div><h3>'+esc(p.name)+' '+(!p.enabled?'<span class="tag">已停用</span>':'')+'</h3><p class="endpoint">'+esc(p.baseUrl)+'</p></div><div class="row"><button class="alt" data-edit="'+p.id+'">编辑</button><button class="alt" data-list="'+p.id+'">读取模型列表</button><button class="alt danger" data-delete="'+p.id+'">删除</button></div></div><div class="chips">'+p.models.map(m=>'<span class="chip">'+esc(m.name)+' '+(s.defaultProviderId===p.id&&s.defaultModelId===m.id?'· 默认':'')+'</span>').join('')+'</div><span class="muted">'+protocols[p.protocol]+' · '+(p.searchMode==='native'?'接口自带联网':'独立检索 API')+' · '+esc(p.keyHint)+'</span></article>').join('')||'<div class="empty">还没有 API，点击上方添加</div>';
+ const options=providers.filter(p=>p.enabled).flatMap(p=>p.models.map(m=>new Option(p.name+' / '+m.name,JSON.stringify([p.id,m.id]))));$('defaultModel').replaceChildren(...options);$('defaultArea').hidden=!options.length;
+ const val=JSON.stringify([s.defaultProviderId,s.defaultModelId]);if(options.some(o=>o.value===val))$('defaultModel').value=val;
+ $('searchUrl').value=s.search?.baseUrl||'https://api.tavily.com';$('searchKeyHint').textContent=s.search?.hasApiKey?'已保存 '+s.search.keyHint+'，留空保留原密钥':'尚未配置；使用独立检索的模型需要填写';
+ for(const id of ['saveSearch','saveDefault'])$(id).disabled=!config.storageReady;
+ $('fetchModels').disabled=false;
+ renderSelection();
+}
+async function load(retries=3){const b=$('refresh');b.disabled=true;let last;
+ for(let i=0;i<=retries;i++){
+  try{config=await api('./ai-config');token=config.token||'';render();return}
+  catch(e){last=e;if(i<retries){$('state').textContent='正在重试连接配置服务（'+(i+1)+'/'+retries+'）…';$('state').className='notice';await new Promise(r=>setTimeout(r,800*(i+1)))}}
+ }
+ $('state').innerHTML=(last?.message||'配置服务暂不可用')+' <button type="button" id="retryLoad" class="alt btn--sm">重试</button>';$('state').className='notice';
+ const rb=$('retryLoad');if(rb)rb.onclick=()=>load();b.disabled=false;
+}
+function searchModeChanged(){$('nativeSearchFields').hidden=$('searchMode').value!=='native'}
+function updateDeepSeekControls(){let official=false;try{official=new URL($('baseUrl').value).hostname==='api.deepseek.com'}catch{}$('deepseekFields').hidden=!official||$('protocol').value!=='chat-completions'}
+function protocolChanged(){const p=$('protocol').value;$('versionField').hidden=p!=='anthropic';$('endpointHint').textContent=({responses:'例如 https://api.openai.com/v1，不含 /responses。','chat-completions':'填写到 /v1 等基础路径，不含 /chat/completions。',anthropic:'例如 https://api.anthropic.com/v1，不含 /messages。',gemini:'例如 https://generativelanguage.googleapis.com/v1beta，不含模型路径。'})[p];searchModeChanged();updateDeepSeekControls()}
+function edit(p){for(const button of document.querySelectorAll('[data-template]'))button.setAttribute('aria-pressed','false');editing=p?.id||'';$('providerForm').reset();$('editor').hidden=false;$('editorTitle').textContent=p?'编辑 API 服务商':'添加 API 服务商';$('name').value=p?.name||'';$('protocol').value=p?.protocol||'chat-completions';$('baseUrl').value=p?.baseUrl||'';$('apiKey').value='';$('apiKey').required=!p?.hasApiKey;$('apiKey').type='password';$('toggleKey').textContent='显示';$('keyHint').textContent=p?.hasApiKey?'已保存 '+p.keyHint+'，留空保留原密钥':'密钥不会保存在浏览器本地。';$('models').value=p?.models.map(m=>m.id+(m.name!==m.id?' | '+m.name:'')).join('\n')||'';$('searchMode').value=p?.searchMode||'external';$('maxTokens').value=p?.maxTokens||12000;$('reasoningEffort').value=p?.reasoningEffort||'low';$('timeoutSeconds').value=p?.timeoutSeconds||180;$('apiVersion').value=p?.apiVersion||'2023-06-01';$('structuredOutput').checked=!!p?.structuredOutput;$('nativeSearchOptions').value=p?.nativeSearchOptions&&Object.keys(p.nativeSearchOptions).length?JSON.stringify(p.nativeSearchOptions,null,2):'';$('enabled').checked=p?.enabled!==false;$('formError').textContent='';$('manualModels').open=false;resetCatalog();protocolChanged();renderSelection();$('editor').scrollIntoView({behavior:'smooth',block:'start'})}
+$('add').onclick=()=>edit(null);$('cancelEdit').onclick=()=>{resetCatalog();$('editor').hidden=true;$('apiKey').value='';editing=''};$('refresh').onclick=load;$('protocol').onchange=()=>{protocolChanged();resetCatalog();scheduleModels()};
+$('searchMode').onchange=searchModeChanged;
+$('baseUrl').addEventListener('input',updateDeepSeekControls);
+function chosenModels(){return [...new Map($('models').value.split('\n').map(s=>s.trim()).filter(Boolean).map(s=>{const[id,...name]=s.split('|');return{id:id.trim(),name:name.join('|').trim()||id.trim()}}).map(m=>[m.id,m])).values()]}
+function writeModels(models){$('models').value=models.map(m=>m.id+(m.name!==m.id?' | '+m.name:'')).join('\n');renderSelection();renderCatalog()}
+function renderSelection(){const models=chosenModels(),closeIco='<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';$('selectedModels').innerHTML=models.map(m=>'<button type="button" class="chip" data-remove-model="'+esc(m.id)+'" aria-label="移除 '+esc(m.name)+'"><span>'+esc(m.name)+'</span>'+closeIco+'</button>').join('');$('modelCount').textContent=models.length?'已选择 '+models.length+' / 50 个模型':'尚未选择模型，请先获取列表后勾选';$('saveProvider').disabled=!models.length||models.length>50}
+function filteredModels(){const query=$('modelFilter').value.trim().toLowerCase();return modelCatalog.filter(m=>!query||m.id.toLowerCase().includes(query)||m.name.toLowerCase().includes(query))}
+function renderCatalog(){const filtered=filteredModels(),selected=new Set(chosenModels().map(m=>m.id));$('modelCatalog').hidden=!modelCatalog.length;$('modelResults').innerHTML=filtered.slice(0,150).map(m=>'<label class="model-choice"><input type="checkbox" data-model-id="'+esc(m.id)+'" '+(selected.has(m.id)?'checked':'')+'><span><strong>'+esc(m.name)+'</strong>'+(m.name!==m.id?'<small>'+esc(m.id)+'</small>':'')+'</span></label>').join('')||'<div class="empty">没有匹配的模型</div>';$('catalogCount').textContent='共 '+modelCatalog.length+' 个'+(filtered.length!==modelCatalog.length?'，匹配 '+filtered.length+' 个':'')+(filtered.length>150?'，可搜索查看更多':'')}
+function modelFeedback(message,error=false){$('modelFeedback').textContent=message;$('modelFeedback').className='model-feedback'+(error?' error':'')}
+function resetCatalog(){clearTimeout(modelFetchTimer);catalogRequest++;modelLoading=false;modelCatalog=[];autoSignature='';$('modelFilter').value='';$('fetchModels').textContent='获取模型列表';$('fetchModels').disabled=false;modelFeedback('填好 API 地址和密钥，离开输入框后会自动获取，也可点击上方按钮。');renderCatalog()}
+function modelCredentials(){return{id:editing||undefined,protocol:$('protocol').value,baseUrl:$('baseUrl').value.trim(),apiKey:$('apiKey').value.trim(),apiVersion:$('apiVersion').value}}
+function scheduleModels(){clearTimeout(modelFetchTimer);modelFetchTimer=setTimeout(()=>fetchModels(false),600)}
+async function fetchModels(manual=true){
+ if($('editor').hidden||modelLoading)return;
+ const credentials=modelCredentials(),old=config.providers.find(p=>p.id===editing),signature=JSON.stringify(credentials);
+ if(!credentials.baseUrl||!$('baseUrl').checkValidity()){if(manual){modelFeedback('请先填写有效的 API 基础地址',true);$('baseUrl').reportValidity()}return}
+ if(!credentials.apiKey&&!old?.hasApiKey){if(manual){modelFeedback('请先填写 API Key，再获取模型列表',true);$('apiKey').focus()}return}
+ if(!manual&&signature===autoSignature)return;autoSignature=signature;
+ const requestId=++catalogRequest;modelLoading=true;$('fetchModels').disabled=true;$('fetchModels').textContent='正在获取…';modelFeedback('正在从服务商读取模型列表，请稍候…');
+ try{const models=await api('./ai-models',credentials);if(requestId!==catalogRequest||signature!==JSON.stringify(modelCredentials()))return;if(!Array.isArray(models))throw Error('模型列表格式不完整');modelCatalog=models;renderCatalog();modelFeedback(models.length?'已获取 '+models.length+' 个模型，勾选支持文本分析的模型后保存。':'服务商没有返回可用模型，可重试或展开手动填写。',!models.length);if(!models.length)$('manualModels').open=true}
+ catch(error){if(requestId!==catalogRequest)return;modelFeedback(error.message+'。可以重试，或展开手动填写。',true);$('manualModels').open=true}
+ finally{if(requestId===catalogRequest){modelLoading=false;$('fetchModels').disabled=false;$('fetchModels').textContent='重新获取模型列表';renderSelection()}}
+}
+$('fetchModels').onclick=()=>fetchModels(true);
+for(const id of ['baseUrl','apiKey','apiVersion']){$(id).addEventListener('input',resetCatalog);$(id).addEventListener('blur',scheduleModels)}
+$('modelFilter').oninput=renderCatalog;$('models').oninput=()=>{renderSelection();renderCatalog()};
+$('modelResults').onchange=e=>{const id=e.target.dataset.modelId;if(!id)return;let selected=chosenModels();if(e.target.checked){const m=modelCatalog.find(m=>m.id===id);if(selected.length>=50){e.target.checked=false;say('每个 API 最多选择50个模型');return}if(m&&!selected.some(s=>s.id===id))selected.push(m)}else selected=selected.filter(m=>m.id!==id);writeModels(selected)};
+$('selectedModels').onclick=e=>{const button=e.target.closest('[data-remove-model]');if(button)writeModels(chosenModels().filter(m=>m.id!==button.dataset.removeModel))};
+$('selectModels').onclick=()=>{const selected=new Map(chosenModels().map(m=>[m.id,m]));for(const m of filteredModels()){if(selected.size>=50)break;selected.set(m.id,m)}writeModels([...selected.values()]);if(filteredModels().some(m=>!selected.has(m.id)))say('已选择至多50个模型，可搜索后调整')};$('clearModels').onclick=()=>writeModels([]);
+$('toggleKey').onclick=()=>{const showing=$('apiKey').type==='password';$('apiKey').type=showing?'text':'password';$('toggleKey').textContent=showing?'隐藏':'显示'};
+document.querySelector('.quick').onclick=e=>{const template=e.target.dataset.template;if(!template)return;for(const button of document.querySelectorAll('[data-template]'))button.setAttribute('aria-pressed',String(button===e.target));const t={openai:['OpenAI','responses','https://api.openai.com/v1','native'],deepseek:['DeepSeek','chat-completions','https://api.deepseek.com','external'],anthropic:['Claude','anthropic','https://api.anthropic.com/v1','native'],gemini:['Gemini','gemini','https://generativelanguage.googleapis.com/v1beta','native'],custom:['自定义 API','chat-completions','','external']}[template];$('name').value=t[0];$('protocol').value=t[1];$('baseUrl').value=t[2];$('searchMode').value=t[3];$('nativeSearchOptions').value='';protocolChanged();resetCatalog();scheduleModels()};
+$('providerForm').onsubmit=async e=>{e.preventDefault();const button=$('saveProvider');button.disabled=true;$('formError').textContent='';try{const models=chosenModels();if(!models.length||models.length>50)throw Error('请先获取并选择1至50个模型');let nativeSearchOptions={};try{nativeSearchOptions=JSON.parse($('nativeSearchOptions').value.trim()||'{}')}catch{throw Error('服务商联网参数须为有效 JSON 对象')}await api('./ai-providers',{id:editing||undefined,name:$('name').value,protocol:$('protocol').value,baseUrl:$('baseUrl').value,apiKey:$('apiKey').value,models,searchMode:$('searchMode').value,nativeSearchOptions,reasoningEffort:$('reasoningEffort').value,maxTokens:Number($('maxTokens').value),timeoutSeconds:Number($('timeoutSeconds').value),apiVersion:$('apiVersion').value,structuredOutput:$('structuredOutput').checked,enabled:$('enabled').checked});resetCatalog();$('apiKey').value='';$('editor').hidden=true;editing='';await load();say('API 配置已保存，未调用模型测试')}catch(error){$('formError').textContent=error.message}finally{renderSelection()}};
+$('providers').onclick=async e=>{const b=e.target.closest('button');if(!b)return;const id=b.dataset.edit||b.dataset.list||b.dataset.delete,p=config.providers.find(p=>p.id===id);if(!p)return;
+ if(b.dataset.edit){edit(p);return}if(b.dataset.delete&&deletePending!==id){deletePending=id;b.textContent='再次点击删除';return}b.disabled=true;
+ try{if(b.dataset.delete){await api('./ai-providers/'+id+'/delete',{});deletePending='';await load();say('已删除此 API')}else{edit(p);await fetchModels(true)}}catch(error){say(error.message)}finally{b.disabled=false}};
+$('saveDefault').onclick=async()=>{const b=$('saveDefault');b.disabled=true;try{const[defaultProviderId,defaultModelId]=JSON.parse($('defaultModel').value);await api('./ai-settings',{defaultProviderId,defaultModelId});await load();say('默认模型已保存')}catch(e){say(e.message)}finally{b.disabled=!config.storageReady}};
+$('searchForm').onsubmit=async e=>{e.preventDefault();const b=$('saveSearch');b.disabled=true;try{await api('./ai-settings',{search:{baseUrl:$('searchUrl').value,apiKey:$('searchKey').value,clearKey:$('clearSearch').checked}});$('searchKey').value='';$('clearSearch').checked=false;await load();say('检索配置已保存，未调用接口测试')}catch(error){say(error.message)}finally{b.disabled=!config.storageReady}};
+load();
+</script>
+</html>

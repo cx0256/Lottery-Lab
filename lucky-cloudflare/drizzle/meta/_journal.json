@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1794528000000,
+      "tag": "0000_public_feed_cache",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1794528001000,
+      "tag": "0001_ai_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1794528002000,
+      "tag": "0002_state_updated_index",
+      "breakpoints": true
+    }
+  ]
+}

@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f5f6fa">
+<title>AI 预测 · 选号簿</title>
+<script src="./theme.js"></script>
+<script src="./session.js"></script>
+<link rel="stylesheet" href="./app-ui.css">
+</head>
+<body>
+<div class="app" data-nav="ai" data-title="AI 预测">
+<header class="topbar">
+  <button class="icon-btn" id="topBack" aria-label="返回"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <h1>AI 预测</h1>
+  <button class="icon-btn" id="refresh" aria-label="刷新模型与赛单"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/></svg></button>
+</header>
+
+<main class="page">
+<section class="card ai-hero" id="modelCard">
+  <div class="eyebrow">预测引擎</div>
+  <div class="method mt-10">
+    <div>
+      <h3>预测模型</h3>
+      <p>分析近况、阵容与战术，再核对竞彩 SP，生成三档方案。</p>
+    </div>
+    <a class="inline-link" href="https://app.notion.com/p/2d2b76b4a04f80f2a99ccafea43dd9a8" target="_blank" rel="noopener"><span>方法</span><svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>
+  </div>
+  <div class="controls mt-12">
+    <select id="model" aria-label="预测模型"><option value="">请先添加 API 和模型</option></select>
+    <a class="alt" href="./ai-settings.html">模型设置</a>
+  </div>
+  <div id="connection" role="status">正在读取 API 配置…</div>
+</section>
+
+<section class="card" id="selectionCard">
+  <div class="section-head">
+    <h3>选择比赛</h3>
+    <span id="selectedCount" class="hint">已选 0 场</span>
+  </div>
+  <div class="controls">
+    <select id="date" aria-label="销售日期"></select>
+    <button class="alt" id="selectAll">全选</button>
+    <button class="alt" id="clear">清空</button>
+  </div>
+  <p id="feedTime" class="muted mt-10">正在查询当期官方赛单…</p>
+  <div id="fixtures" class="mt-10"></div>
+  <button class="btn btn--primary btn--block mt-12" id="generate" aria-describedby="generationHint">生成 AI 预测方案</button>
+  <div id="generationHint" class="status" role="status"></div>
+  <p class="muted mt-10">选择 2–8 场比赛。提交后可关闭页面，稍后在最近预测查看进度。</p>
+</section>
+
+<section class="card detail-nav-card" id="detailNav" hidden>
+  <div class="row-head">
+    <button class="alt" id="backToHistory"><svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg><span>返回预测列表</span></button>
+    <strong>预测详情</strong>
+  </div>
+</section>
+
+<section class="card" id="jobCard" hidden>
+  <div class="row-head">
+    <h3 id="jobTitle">正在研究</h3>
+    <button class="alt" id="cancel">停止</button>
+  </div>
+  <p id="jobStatus" class="status" role="status"></p>
+  <p id="jobTime" class="muted mt-10"></p>
+  <details id="progressDetails"><summary>资料查询进度</summary><ul class="events" id="events"></ul></details>
+  <div class="controls mt-12">
+    <button class="primary" id="startQueued" hidden>开始这次预测</button>
+    <button class="alt" id="retryJob" hidden>重新加载记录</button>
+  </div>
+</section>
+
+<div id="report" hidden>
+  <div id="reportMeta" class="card report-meta-card"></div>
+  <h2 class="report-h">比赛主表</h2>
+  <div id="matchReport"></div>
+  <h2 class="report-h">三档方案</h2>
+  <p class="muted report-lead">每组默认 1 注、2 元、1 倍。组合赔率与投注加倍分别计算，不量化精确串关命中率。</p>
+  <div id="plans"></div>
+  <h2 class="report-h">数据缺口与临场复核</h2>
+  <div id="gaps" class="card"></div>
+</div>
+
+<section class="card" id="historyCard">
+  <div class="section-head"><h3>最近预测</h3></div>
+  <div id="history" class="empty">暂无记录</div>
+</section>
+</main>
+
+<p id="toast" role="status"></p>
+</div>
+
+<script src="./app-shell.js"></script>
+
+<script src="./football-client.js"></script>
+<script>
+const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const names={had:'胜平负',hhad:'让球胜平负',crs:'比分',ttg:'总进球',hafu:'半全场'};
+let token='',available=false,feed=null,selected=new Set(),current=null,pollTimer=null,toastTimer=null,busy=false,modelConfig=null,configLoading=true,configError='',configRequest=0,generationError='';
+let detailMode=false,viewedJobId='',jobRequest=0;
+const launched=new Set();
+const priceReviews=new Map();
+function read(key,fallback){try{return JSON.parse(localStorage.getItem(key))||fallback}catch{return fallback}}
+function say(message){$('toast').textContent=message;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').textContent='',5000)}
+function time(value){return value?new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'未知'}
+async function api(path,body){let r;try{r=await fetch(path,{cache:'no-store',...(body===undefined?{signal:AbortSignal.timeout(15000)}:{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':token},body:JSON.stringify(body)})})}catch{throw Error('读取数据超时或连接中断，请重试')};let d;try{d=await r.json()}catch{throw Error('API 服务尚未部署，请使用新版网页服务')};if(!r.ok){const e=Error(d.error||'暂时无法完成请求');e.jobId=d.jobId;throw e}return d}
+function chosenModel(){try{const[providerId,modelId]=JSON.parse($('model').value);return{providerId,modelId}}catch{return{}}}
+function readiness(){
+ if(configLoading&&!modelConfig)return{kind:'loading',message:'正在读取模型配置，点击可重新检查',label:'检查模型配置'};
+ if(configError)return{kind:'retry',message:configError+'，点击按钮重新检查',label:'重新检查配置'};
+ if(!modelConfig?.storageReady)return{kind:'retry',message:modelConfig?.message||'预测服务尚未就绪，点击按钮重新检查',label:'重新检查服务'};
+ const{providerId,modelId}=chosenModel(),p=modelConfig.providers?.find(p=>p.id===providerId);
+ if(!p?.enabled||!p.hasApiKey||!p.models?.some(m=>m.id===modelId))return{kind:'settings',message:'请先添加并启用一个 API 和模型',label:'配置 API 和模型',href:'./ai-settings.html'};
+ if(p.searchMode!=='native'&&!modelConfig.settings?.search?.hasApiKey)return{kind:'settings',message:'当前选择了独立检索，但还缺联网检索 API。模型本身带联网时，可在模型设置中改选「模型 / 服务商自带联网」。',label:'设置联网方式',href:'./ai-settings.html#searchConfig'};
+ return{kind:'ready',message:'模型与联网配置已就绪 · '+p.name+' · '+(p.searchMode==='native'?'接口自带联网':'独立检索资料后分析'),label:'生成 AI 预测方案'};
+}
+function modelChanged(){const state=readiness();available=state.kind==='ready';$('connection').textContent=state.message;$('connection').classList.toggle('is-ready',available);updateCount()}
+function setModels(s){modelConfig=s;const prior=$('model').value||read('football-ai-model-v1','');$('model').replaceChildren();for(const p of s.providers||[]){if(!p.enabled)continue;const group=document.createElement('optgroup');group.label=p.name;for(const m of p.models)group.append(new Option(m.name,JSON.stringify([p.id,m.id])));$('model').append(group)}const values=[...$('model').options].map(o=>o.value),preferred=values.includes(prior)?prior:JSON.stringify([s.settings?.defaultProviderId,s.settings?.defaultModelId]);if(values.includes(preferred))$('model').value=preferred;if(!values.length)$('model').append(new Option('请先添加 API 和模型',''));modelChanged()}
+$('model').onchange=()=>{localStorage.setItem('football-ai-model-v1',JSON.stringify($('model').value));modelChanged()};
+function fixtures(){return(feed?.value?.matchInfoList||[]).flatMap(g=>g.subMatchList).filter(f=>!f.isHide)}
+function future(f){return f.matchStatus==='Selling'&&Date.parse(f.matchDate+'T'+f.matchTime+'+08:00')>Date.now()}
+function visible(){return fixtures().filter(f=>f.businessDate===$('date').value)}
+function updateCount(){const valid=new Set(fixtures().filter(future).map(f=>String(f.matchId)));selected=new Set([...selected].filter(id=>valid.has(id)));$('selectedCount').textContent='已选 '+selected.size+' 场';$('selectAll').disabled=!visible().some(f=>future(f)&&!selected.has(String(f.matchId)))||selected.size>=8;$('clear').disabled=!selected.size;const state=readiness(),active=['running','queued'].includes(current?.status);$('generate').disabled=busy||active;$('generate').textContent=busy?'正在检查并提交…':active?'预测进行中…':state.label;$('generationHint').textContent=busy?'正在核对最新配置，请稍候':active?'已有预测正在进行，可在下方查看进度或停止等待':state.kind!=='ready'?'':generationError|| (selected.size<2?'请选择至少2场比赛再生成方案':selected.size>8?'每次最多选择8场比赛':'已选'+selected.size+'场，点击即可使用所选 API 开始研究');$('model').disabled=busy||active}
+function renderFixtures(){const list=visible();$('fixtures').innerHTML=list.map(f=>'<label class="fixture"><input type="checkbox" data-fixture="'+f.matchId+'" '+(selected.has(String(f.matchId))?'checked':'')+' '+(!future(f)?'disabled':'')+'><span class="identity">'+esc(f.homeTeamAbbName)+' VS '+esc(f.awayTeamAbbName)+'<small>'+esc(f.matchNumStr)+' · '+esc(f.leagueAbbName)+' · '+esc(f.matchDate)+' '+esc(f.matchTime.slice(0,5))+' 北京时间'+(!future(f)?' · 已停售或开赛':'')+'</small></span></label>').join('')||'<div class="empty">暂无在售比赛，请稍后刷新</div>';updateCount()}
+function setFeed(data,cached=false){if(!Array.isArray(data.value?.matchInfoList))throw Error('赛单格式不完整');const first=!feed;feed=data;const previous=$('date').value,dates=[...new Set(fixtures().map(f=>f.businessDate))].sort();$('date').replaceChildren(...(dates.length?dates.map(d=>new Option(d,d)):[new Option('暂无可选日期','')]));$('date').disabled=!dates.length;if(dates.includes(previous))$('date').value=previous;if(first)selected=new Set(visible().filter(future).slice(0,8).map(f=>String(f.matchId)));$('feedTime').textContent=(cached?'缓存 · ':'')+(data.source||'竞彩赛单')+' · '+time(data.fetchedAt);renderFixtures()}
+async function refreshModelConfig(){const request=++configRequest;configLoading=true;try{const s=await api('./ai-status');if(request!==configRequest)return;token=s.token;configLoading=false;configError='';setModels(s)}catch(e){if(request!==configRequest)return;configLoading=false;configError=e.message;modelChanged()}}
+async function refresh(force=false){const cached=read('football-feed-v1',null);if(cached&&!feed)try{setFeed(cached,true)}catch{};$('refresh').disabled=true;const needFeed=force||!cached||Date.now()-Number(cached.fetchedAt||0)>=60000;await Promise.allSettled([refreshModelConfig(),loadHistory(),needFeed?(async()=>{try{const d=await api('./football-feed');if(!d.fetchedAt)d.fetchedAt=Date.now();setFeed(d);localStorage.setItem('football-feed-v1',JSON.stringify(d))}catch(e){if(!feed){$('feedTime').textContent='官方赛单暂未取得';$('fixtures').innerHTML='<div class="empty">赛单暂未取得，请刷新重试</div>'}}})():Promise.resolve()]);$('refresh').disabled=false}
+addEventListener('pageshow',e=>{if(e.persisted)refreshModelConfig()});
+addEventListener('storage',e=>{if(e.key==='football-ai-config-updated-v1')refreshModelConfig()});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshModelConfig()});
+$('fixtures').onchange=e=>{const id=e.target.dataset.fixture;if(!id)return;e.target.checked?selected.add(id):selected.delete(id);updateCount()};$('date').onchange=renderFixtures;
+$('selectAll').onclick=()=>{for(const f of visible().filter(future)){if(selected.size===8)break;selected.add(String(f.matchId))}renderFixtures()};$('clear').onclick=()=>{selected.clear();renderFixtures()};$('refresh').onclick=()=>refresh(true);
+$('generate').onclick=async()=>{if(busy||['running','queued'].includes(current?.status))return;let state=readiness();if(state.href){location.href=state.href;return}generationError='';busy=true;updateCount();try{await refreshModelConfig();state=readiness();if(state.href){location.href=state.href;return}if(state.kind!=='ready'){say(state.message);return}if(selected.size<2||selected.size>8){say('请选择2至8场比赛');$('selectedCount').scrollIntoView({behavior:'smooth',block:'center'});return}const job=await api('./ai-jobs',{matchIds:[...selected],...chosenModel()});showJob(job);$('jobCard').scrollIntoView({behavior:'smooth',block:'start'});if(job.status==='queued')launchJob(job);await loadHistory();if(job.cached)say('已载入20分钟内完成的研究')}catch(e){say(e.message);generationError=e.message;if(e.jobId)await viewJob(e.jobId)}finally{busy=false;updateCount()}};
+async function launchJob(job){if(launched.has(job.id)||!token||job.status!=='queued')return;launched.add(job.id);if(current?.id===job.id)$('startQueued').disabled=true;try{const done=await api('./ai-jobs/'+job.id+'/run',{});if(current?.id===done.id)showJob(done);await loadHistory()}catch(e){if(current?.id===job.id){$('jobStatus').textContent=e.message+'；可刷新查看已保存的进度';loadJob(job.id)}}finally{launched.delete(job.id);if(current?.id===job.id)$('startQueued').disabled=false}}
+function field(title,value){return '<div class="field-row"><b>'+title+'：</b>'+esc(value||'未取得可靠数据')+'</div>'}
+function safeLink(url){try{const u=new URL(url);return u.protocol==='https:'?esc(u.href):'#'}catch{return '#'}}
+function renderReport(job){const report=job.report;$('report').hidden=!report;if(!report)return;
+ const metaTags=[report.provider?'<span class="badge badge--brand">'+esc(report.provider+' / '+report.model)+'</span>':'',report.retrieval?'<span class="badge">'+esc(report.retrieval.provider+' · 搜索 '+report.retrieval.searchCount+' 次 · 正文 '+report.retrieval.sourceCount+' 份')+'</span>':'','<span class="badge">截止 '+esc(time(report.cutoff))+'</span>','<span class="badge">SP读取 '+esc(time(report.spFetchedAt))+'</span>',report.overallVerification?'<span class="badge">'+esc(report.overallVerification)+'</span>':''].filter(Boolean).join('');$('reportMeta').innerHTML='<div class="report-meta-tags">'+metaTags+'</div>'+(report.summary?'<p class="report-summary">'+esc(report.summary)+'</p>':'');
+ $('matchReport').innerHTML=report.matches.map(row=>'<article class="card match-report-card"><div class="row-head"><div><h3>'+esc(row.fixture.homeTeamAbbName)+' VS '+esc(row.fixture.awayTeamAbbName)+'</h3><div class="subtitle">'+esc(row.fixture.matchNumStr)+' · '+esc(row.fixture.matchDate)+' '+esc(row.fixture.matchTime)+'</div></div><span class="tag'+(row.candidates.length?' tag--good':'')+'">'+(row.candidates.length?'有依据候选':'暂不推荐')+'</span></div>'+field('身份核验',row.verification)+'<div class="decision">'+esc(row.candidates.length?(names[row.bestMarket]||row.bestMarket)+' · '+row.bestOption:'暂不推荐')+'</div>'+field('核心依据',row.form)+field('主推比分',row.mainScore)+field('冷门情景',row.upsetScenario)+field('选项估计命中率',row.confidence)+field('主要风险',row.risk)+'<details><summary>阵容、战术、战意及五玩法比较</summary>'+field('阵容',row.lineup)+field('战术与半场节奏',row.tactics)+field('市场与大小球',row.marketContext)+field('赛程与战意',row.motivation)+(row.comparisons||[]).map(c=>field(names[c.market],c.judgement)).join('')+'</details><details class="mt-10"><summary>关键来源与数据时间（'+row.sources.length+'项）</summary>'+row.sources.map(s=>'<div class="source"><a target="_blank" rel="noopener" href="'+safeLink(s.url)+'">'+esc(s.title)+'</a><p>'+esc(s.evidence)+'</p><span class="muted">'+esc(s.kind)+' · 发布 '+esc(s.publishedAt)+' · 读取 '+esc(s.accessedAt)+'</span></div>').join('')+'</details>'+(row.gaps?.length?'<div class="warning mt-10">'+row.gaps.map(esc).join('；')+'</div>':'')+'</article>').join('');
+ renderPlans(job);
+ const gaps=[...(report.gaps||[]),...report.matches.flatMap(m=>(m.gaps||[]).map(g=>m.fixture.homeTeamAbbName+' VS '+m.fixture.awayTeamAbbName+'：'+g))];
+ $('gaps').innerHTML='<h3>会影响结论的数据缺口</h3><ul>'+(gaps.length?gaps:['未发现额外已知缺口，仍需临场复核']).map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul><h3>临场复核</h3><ul>'+[...(report.recheck||[]),'保存前会重新读取官方SP与开售状态；出票前仍需核对终端、首发和伤停。','本页研究未经过历史模型校准，不将赔率倒数当作预测命中率。'].map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>';
+}
+function renderPlans(job){const plans=job.report.plans,base=plans[0],chevronR='<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';$('plans').innerHTML=plans.map((p,index)=>{
+ const reviewed=priceReviews.get(p.key),shown=reviewed?{...p,...reviewed}:p;
+ if(!shown.legs?.length)return '<article class="card plan-card"><h3>'+esc(p.name)+'</h3><div class="warning">本档暂无方案 · '+esc(p.reason)+'</div></article>';
+ if(p.duplicateOf){const first=plans.find(other=>other.key===p.duplicateOf);return '<article class="card plan-card"><h3>'+esc(p.name)+'</h3><div class="warning">'+(p.odds>=p.target?'已达目标':'未达'+p.target+'倍目标')+'。本档最接近的组合与'+esc(first?.name||'前一档')+'完全相同（'+Number(p.odds.toFixed(6))+'倍），合并展示，无需重复保存。</div><a class="inline-link mt-10" href="#plan-'+esc(p.duplicateOf)+'"><span>查看同一组合</span>'+chevronR+'</a></article>'}
+ const changes=index&&base?.legs?.length?shown.legs.filter(l=>!base.legs.some(b=>b.matchId===l.matchId&&b.market===l.market&&b.code===l.code)):[];
+ const shared=plans.filter(other=>other.key!==p.key&&!other.duplicateOf&&other.legs?.some(a=>shown.legs.some(b=>a.matchId===b.matchId))).map(other=>other.name);
+ const contained=plans.filter(other=>other.key!==p.key&&!other.duplicateOf&&other.legs?.length&&other.legs.every(a=>shown.legs.some(b=>a.matchId===b.matchId&&a.market===b.market&&a.code===b.code))).map(other=>other.name);
+ const met=shown.odds>=p.target;return '<article class="card plan-card" id="plan-'+esc(p.key)+'"><div class="row-head"><h3>'+esc(p.name)+'</h3><span class="tag'+(met?' tag--good':'')+'">'+(met?'达到'+p.target+'倍目标':'未达'+p.target+'倍目标')+'</span></div><p class="muted">'+esc(p.reason)+'。每组仅一场一个选项。'+(p.decisionBased?'本档由 AI 按《预测新版》推演，官方SP逐关核验。':'本档已回退到候选池核验算法。')+'</p>'+(p.validationNote?'<div class="warning">'+esc(p.validationNote)+'</div>':'')+shown.legs.map(l=>'<div class="leg"><strong>'+esc(l.num)+' · '+esc(l.home)+' VS '+esc(l.away)+'</strong><div class="choice">'+names[l.market]+(l.market==='hhad'?'（主队'+l.line+'）':'')+' · '+esc(l.label)+' · SP '+l.sp.toFixed(2)+'</div><p class="leg-reason">'+esc(l.reason)+'</p><span class="muted">'+(l.scenario==='alternative'?'备选情景':'独立首选')+' · 风险：'+esc(l.risk)+'</span><div class="muted">'+esc(l.source)+' · 价格更新 '+esc(l.spTime||'未提供')+' · 读取 '+time(l.fetchedAt)+'</div></div>').join('')+'<div class="formula">组合赔率 '+shown.legs.map(l=>l.sp.toFixed(2)).join(' × ')+' = '+Number(shown.odds.toFixed(6))+'倍<br>2元 × '+Number(shown.odds.toFixed(6))+' × 1倍 = '+shown.uncappedReturn.toFixed(2)+'元（未封顶理论值）</div>'+(p.calculationExplanation?'<p class="muted">算式说明：'+esc(p.calculationExplanation)+'</p>':'')+'<div class="amounts"><span>1注 · '+shown.legs.length+'串1 · 1倍<b>投入 2元</b></span><span>全部命中含本金、税前<b>'+shown.estimatedReturn.toFixed(2)+'元</b></span></div><p class="muted">'+(shown.capped?'已按单注奖金上限计算。':'按SP快照测算。')+'实际以出票SP及计奖规则为准。高赔率不代表更高命中率。</p>'+(p.upgradeNote?'<div class="warning">升档改动：'+esc(p.upgradeNote)+'</div>':changes.length?'<div class="warning">与百倍方案相比，改用 '+changes.map(l=>esc(l.home)+' '+names[l.market]+' '+esc(l.label)).join('、')+'。适用依据见各关说明，新增或改变的条件须同时满足。</div>':'')+(p.correlationNote?'<p class="muted">'+esc(p.correlationNote)+'</p>':shared.length?'<p class="muted">与'+shared.map(esc).join('、')+'共享比赛，结果存在相关性，不视为独立分散。</p>':'')+(contained.length?'<p class="muted">本组全部命中也会带动'+contained.map(esc).join('、')+'的同选项组合命中。</p>':'')+'<p class="muted">'+(p.recommendationOrder?'推荐顺序：'+esc(p.recommendationOrder):'推荐顺序 '+(index+1)+'，按目标档位排列')+'；只有各关独立依据成立时才适合保留。</p>'+(reviewed?.priceChanged?'<div class="warning">SP已变化，请核对上方更新后的赔率和奖金，再次点击保存。</div>':'')+'<div class="actions mt-12"><button class="primary" data-save-tier="'+p.key+'">'+(reviewed?.priceChanged?'按更新SP保存':'保存到我的足球方案')+'</button><a class="alt" href="./football-plan.html?job='+encodeURIComponent(job.id)+'&amp;tier='+encodeURIComponent(p.key)+'"><span>出票单预览</span>'+chevronR+'</a></div></article>';
+ }).join('')}
+$('plans').onclick=async event=>{const button=event.target.closest('[data-save-tier]');if(!button||!current)return;const tier=button.dataset.saveTier;button.disabled=true;try{
+ const prepared=await api('./ai-jobs/'+current.id+'/prepare',{tier});const reviewed=priceReviews.get(tier);
+ if(prepared.priceChanged&&(!reviewed||JSON.stringify(reviewed.legs.map(l=>l.sp))!==JSON.stringify(prepared.legs.map(l=>l.sp)))){priceReviews.set(tier,prepared);renderPlans(current);say('SP已更新，请核对后再次保存');return}
+ await FootballCloud.migrate();const saved=await FootballCloud.save({jobId:current.id,tier,multiple:1,expectedPrices:prepared.legs});say(saved.duplicate?'已打开之前保存的同一方案':'方案已保存至数据库');location.href='./football-plan.html?id='+saved.plan.id;
+ }catch(e){say(e.message)}finally{button.disabled=false}};
+function showJob(job){current=job;priceReviews.clear();localStorage.setItem('football-ai-current-v1',JSON.stringify(job.id));$('jobCard').hidden=false;const active=['running','queued'].includes(job.status);$('jobTitle').textContent=job.status==='queued'?'后台排队 · '+job.fixtures.length+'场比赛':job.status==='running'?'正在研究 '+job.fixtures.length+' 场比赛':job.status==='completed'?'方案已生成':job.status==='insufficient_data'?'资料不足 · 暂无可用方案':'本次预测已停止';$('jobStatus').textContent=job.status==='queued'?job.message+'；后台会自动继续，可以关闭页面稍后查看':job.message;$('cancel').hidden=!active;$('cancel').textContent=job.status==='queued'?'取消这次预测':'停止等待';$('startQueued').hidden=job.status!=='queued';$('startQueued').disabled=launched.has(job.id);$('retryJob').hidden=true;$('progressDetails').hidden=!job.events?.length;if(detailMode)$('progressDetails').open=active;$('events').innerHTML=(job.events||[]).map(e=>'<li>'+esc(e.text)+'</li>').join('');$('jobTime').textContent=(job.providerName?job.providerName+' / '+job.modelId+' · ':'')+'开始 '+time(job.startedAt||job.createdAt)+(job.finishedAt?' · 完成 '+time(job.finishedAt):'');renderReport(job);updateCount();clearTimeout(pollTimer);if(active)pollTimer=setTimeout(()=>loadJob(job.id),3000)}
+async function loadJob(id){const request=++jobRequest;try{const job=await api('./ai-jobs/'+id);if(request!==jobRequest||detailMode&&viewedJobId!==id)return null;showJob(job);return job}catch(e){if(request!==jobRequest)return null;$('jobCard').hidden=false;$('jobStatus').textContent=e.message;$('retryJob').hidden=false;if(!current)$('jobTitle').textContent='记录暂未加载成功';if(current?.id===id&&['running','queued'].includes(current.status))pollTimer=setTimeout(()=>loadJob(id),6000);return null}}
+function setDetailMode(enabled){detailMode=enabled;$('detailNav').hidden=!enabled;for(const id of ['modelCard','selectionCard','historyCard'])$(id).hidden=enabled}
+async function viewJob(id,{push=true}={}){if(!/^[\da-f-]{36}$/.test(id)){say('预测记录编号无效');return}viewedJobId=id;current=null;jobRequest++;clearTimeout(pollTimer);setDetailMode(true);$('jobCard').hidden=false;$('jobTitle').textContent='正在打开预测详情…';$('jobStatus').textContent='正在读取这次预测的进度与结果';$('jobTime').textContent='';$('cancel').hidden=true;$('startQueued').hidden=true;$('retryJob').hidden=true;$('progressDetails').hidden=true;$('report').hidden=true;if(push){const url=new URL(location.href);url.searchParams.set('job',id);history.pushState(null,'',url)}window.scrollTo({top:0,behavior:'auto'});await loadJob(id)}
+async function showHistoryPage({push=true}={}){jobRequest++;clearTimeout(pollTimer);current=null;viewedJobId='';setDetailMode(false);$('jobCard').hidden=true;$('report').hidden=true;if(push){const url=new URL(location.href);url.searchParams.delete('job');history.pushState(null,'',url)}updateCount();await loadHistory();$('historyCard').scrollIntoView({behavior:'smooth',block:'start'})}
+$('backToHistory').onclick=()=>showHistoryPage();
+$('topBack').onclick=()=>{if(detailMode)showHistoryPage();else location.href='./football.html'};
+$('retryJob').onclick=()=>{const id=viewedJobId||current?.id;if(id)loadJob(id)};
+$('startQueued').onclick=()=>{if(current?.status==='queued')launchJob(current)};
+addEventListener('popstate',()=>{const id=new URLSearchParams(location.search).get('job');if(id)viewJob(id,{push:false});else showHistoryPage({push:false})});
+$('cancel').onclick=async()=>{if(!current)return;try{showJob(await api('./ai-jobs/'+current.id+'/cancel',{}));await loadHistory()}catch(e){say(e.message)}};
+async function loadHistory(){try{const rows=await api('./ai-jobs'),statusBadge=s=>s==='completed'?'<span class="pill pill--good">已完成</span>':(['running','queued'].includes(s)?'<span class="pill pill--wait">'+(s==='queued'?'排队中':'研究中')+'</span>':'<span class="pill">'+(s==='insufficient_data'?'资料不足':'已结束')+'</span>');$('history').className='';$('history').innerHTML=rows.map(j=>'<div class="history"><span><strong class="history-title">'+time(j.createdAt)+' · '+j.matchCount+'场</strong> '+statusBadge(j.status)+'<br><small class="muted">'+esc(j.message)+'</small></span><button class="alt btn--sm" data-job="'+j.id+'">查看</button></div>').join('')||'<div class="empty">暂无记录</div>';const active=rows.find(j=>['running','queued'].includes(j.status));if(!detailMode&&!current&&active)await loadJob(active.id)}catch(e){$('history').className='';$('history').textContent=e.message+'，请点击页首刷新重试'}}
+$('history').onclick=e=>{const button=e.target.closest('[data-job]');if(button)viewJob(button.dataset.job)};
+const initialJob=new URLSearchParams(location.search).get('job');if(initialJob){viewedJobId=initialJob;setDetailMode(true)}
+refresh().then(()=>{const requested=new URLSearchParams(location.search).get('job');if(requested)viewJob(requested,{push:false});else if(!current){const id=read('football-ai-current-v1',null);if(id)loadJob(id)}});
+</script>
+</html>

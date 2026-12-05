@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f5f6fa">
+<title>竞彩足球 · 出票参考单</title>
+<script src="./theme.js"></script>
+<script src="./session.js"></script>
+<link rel="stylesheet" href="./app-ui.css">
+</head>
+<body>
+<div class="app" data-nav="records" data-title="方案详情">
+<header class="topbar">
+  <a class="icon-btn" href="./?view=records&type=football" aria-label="返回记录"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></a>
+  <h1>方案详情</h1>
+  <span aria-hidden="true"></span>
+</header>
+
+<main class="page">
+<div id="loading" class="empty">正在读取数据库方案…</div>
+<div id="content" hidden>
+  <section class="ticket" id="ticket">
+    <div class="brand">
+      <span class="logo"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h11A2.5 2.5 0 0 1 20 8.5v1a2.5 2.5 0 0 0 0 5v1a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 15.5v-1a2.5 2.5 0 0 0 0-5z"/><path d="M13 8.5v7" stroke-dasharray="2 2.4"/></svg></span>
+      <div>
+        <strong>竞彩足球</strong>
+        <div class="mt-10"><span id="ticketBadge" class="tag">出票参考单 · 未确认出票</span></div>
+      </div>
+    </div>
+    <div id="resultState" class="status-line">待开奖</div>
+    <div class="summary">
+      <div><strong id="cost"></strong><span id="count"></span></div>
+      <div><strong id="return"></strong><span id="returnLabel">全部命中理论最高 · 税前</span></div>
+    </div>
+    <div class="tear"></div>
+    <div class="pass"><span id="pass"></span><span id="multiple"></span></div>
+    <div id="legs"></div>
+  </section>
+
+  <p class="info" id="planId"></p>
+  <p class="info" id="storage"></p>
+  <p class="info">请店主核对赛事编号、玩法、让球、选项、倍数及实际出票 SP。此参考单仅用于传递方案，最终以彩票票面为准。</p>
+
+  <section class="card" id="confirmCard">
+    <h2>收到彩票后，确认实际出票</h2>
+    <p class="muted">按票面填写 SP，保留预测时的原始快照，用于赛后金额测算。</p>
+    <form id="ticketForm">
+      <div id="ticketPrices"></div>
+      <label class="field">实际倍数<input id="issuedMultiple" type="number" min="1" max="100000" step="1" required></label>
+      <button class="alt" id="confirmTicket">确认票面 SP 与倍数</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>来源与赛后结果</h2>
+    <div class="row wrap-row">
+      <button class="alt" id="sync">更新官方赛果</button>
+      <a id="research" class="inline-link" hidden><span>查看预测依据</span><svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>
+    </div>
+    <p class="muted mt-10" id="syncState"></p>
+  </section>
+</div>
+</main>
+
+<footer class="footer" id="actions" hidden>
+  <div class="footer-actions">
+    <button class="alt" id="copy">复制出票文字</button>
+    <button class="primary" id="image">生成分享图片</button>
+    <button class="primary" id="saveDraft" hidden>保存方案</button>
+  </div>
+</footer>
+
+<dialog id="resultDialog">
+  <form id="resultForm">
+    <h2>录入比赛赛果</h2>
+    <p id="resultMatch" class="muted"></p>
+    <label class="field">全场比分（90 分钟）<input id="fullScore" inputmode="numeric" placeholder="例如 2:1" required></label>
+    <label class="field">半场比分（可选，半全场需要）<input id="halfScore" inputmode="numeric" placeholder="例如 1:0"></label>
+    <div class="dialog-actions">
+      <button type="button" class="alt" data-close-result>取消</button>
+      <button class="primary">保存并重新结算</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="imageDialog" class="share-dialog">
+  <div class="dialog-heading">
+    <div>
+      <h2>出票参考图片</h2>
+      <small>发给店主前请核对串关、让球与倍数</small>
+    </div>
+    <button type="button" class="alt btn--sm" id="closeImage">关闭</button>
+  </div>
+  <div class="share-preview">
+    <img id="shareImage" alt="竞彩足球出票参考单">
+  </div>
+  <p class="share-hint">手机可长按图片保存，或使用下方按钮保存与分享。</p>
+  <div class="dialog-actions share-actions">
+    <button type="button" class="primary" id="downloadImage">保存图片</button>
+    <button type="button" class="alt" id="shareNative">系统分享</button>
+  </div>
+</dialog>
+
+<p id="toast" class="toast" role="status"></p>
+</div>
+
+<script src="./app-shell.js"></script>
+
+<script src="./football-client.js"></script><script>
+const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const names={had:'胜平负',hhad:'让球胜平负',crs:'比分',ttg:'总进球',hafu:'半全场'},states={pending:'待开奖',won:'已猜中',lost:'未猜中',review:'待核对'};let plan=null,picture=null,pictureUrl='',timer;
+function say(s){$('toast').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('toast').textContent='',4500)}
+function money(n){return Number(n||0).toFixed(2)+'元'}
+function dt(value){return new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}
+function selectedLegs(){return plan.ticket?.legs||plan.legs}function multiplier(){return plan.ticket?.multiple||plan.multiple}
+function choice(l){return names[l.market]+(l.market==='hhad'?'（主队'+(l.line>=0?'+':'')+l.line+'）':'')+' · '+l.label}
+function render(){const s=plan.settlement;$('loading').hidden=true;$('content').hidden=false;$('actions').hidden=false;$('ticketBadge').textContent=plan.ticket?'已确认票面SP':plan.draft?'预测预览 · 尚未保存':'出票参考单 · 未确认出票';$('resultState').textContent=states[s.state]||'待开奖';$('cost').textContent=money(2*multiplier());$('count').textContent='1注 · '+multiplier()+'倍';$('return').textContent=money(s.returnAmount!==null?s.returnAmount:s.estimatedReturn);$('returnLabel').textContent=s.returnAmount!==null?'按'+(plan.ticket?'票面':'保存')+'SP测算 · 税前':'全部命中理论最高 · 税前';$('pass').textContent=plan.legs.length===1?'单关':plan.legs.length+'串1';$('multiple').textContent='每注 '+multiplier()+'倍';
+ $('legs').innerHTML=selectedLegs().map((l,i)=>{const r=s.reviews[i],res=r.result;
+  const score=res?res.home+' - '+res.away:'VS';
+  const actual=res?'<span class="actual"><i>实际</i>'+esc(r.actualChoice||(res.home+':'+res.away))+'</span>':'<span class="actual wait">待开奖</span>';
+  return '<article class="leg-card"><div class="meta"><span>'+esc(l.num)+'</span><span>'+esc(l.matchDate?l.matchDate.slice(5)+' '+(l.matchTime||'').slice(0,5):dt(l.kickoff))+'</span><span class="league">'+esc(l.league||'竞彩足球')+'</span></div>'+
+   '<div class="teams"><span>'+esc(l.home)+'</span><b class="score">'+esc(score)+'</b><span>'+esc(l.away)+'</span></div>'+
+   '<div class="market-caption">'+esc(names[l.market])+(l.market==='hhad'?' · 主队让球 '+(l.line>=0?'+':'')+l.line:'')+'</div>'+
+   '<div class="picks"><span class="pick"><i>我选</i>'+esc(l.label)+'</span><span class="sp">'+l.sp.toFixed(2)+'</span>'+actual+'</div>'+
+   '<p class="review-line '+esc(r.state)+'">'+(r.state==='correct'?'<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>命中 · </span>':r.state==='incorrect'?'<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span>未命中 · </span>':'')+'<span>'+esc(r.reason)+'</span></p>'+
+   '<details class="leg-detail"><summary>查看赛前依据与风险</summary><p>'+esc(r.originalReason||'未记录赛前依据')+'</p><p>赛前风险：'+esc(r.risk||'未记录')+'</p></details>'+
+   '<button class="alt leg-result" data-manual-result="'+esc(l.matchId)+'">录入 / 修正赛果</button></article>'}).join('');
+ $('planId').textContent='方案编号：'+(plan.id||'未保存预览')+' · 保存时间 '+dt(plan.time);$('storage').textContent=plan.storage==='cloud-d1'?(plan.draft?'预测已存云端 · 此出票单尚未保存':'云端数据库已保存 · 可跨设备查看'):'本机测试库 · 云端部署后可跨设备查看';$('saveDraft').hidden=!plan.draft;$('confirmCard').hidden=!!plan.ticket||!!plan.draft;$('issuedMultiple').value=multiplier();$('ticketPrices').innerHTML=plan.legs.map((l,i)=>'<label class="field"><span>'+esc(l.num)+' · '+esc(l.label)+'</span><input name="sp'+i+'" type="number" min="1" max="100000" step="0.01" value="'+l.sp.toFixed(2)+'" required></label>').join('');$('research').hidden=!plan.aiJobId;$('research').href='./ai.html?job='+encodeURIComponent(plan.aiJobId||'');
+}
+async function load(){try{const q=new URLSearchParams(location.search);plan=await FootballCloud.api(q.get('id')?'./football-plans/'+encodeURIComponent(q.get('id')):'./football-plans/preview?job='+encodeURIComponent(q.get('job')||'')+'&tier='+encodeURIComponent(q.get('tier')||''));render()}catch(e){$('loading').textContent=e.message}}
+function textTicket(){return['竞彩足球出票参考单（请核对后出票）',plan.legs.length+'串1 · 1注 · '+multiplier()+'倍 · '+money(2*multiplier()),...selectedLegs().map((l,i)=>(i+1)+'. '+l.num+' '+dt(l.kickoff)+' 北京时间\n'+l.home+' VS '+l.away+'\n'+choice(l)+' · SP '+l.sp.toFixed(2)), '全部命中理论税前返奖 '+money(plan.settlement.estimatedReturn),'方案编号 '+(plan.id||'未保存预览'),'请以实际彩票的玩法、让球、选项和出票SP为准。'].join('\n\n')}
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(textTicket());say('已复制，可粘贴给彩票店主')}catch{say('复制受限，请使用分享图片')}};
+async function canvasTicket(){const width=750,legs=selectedLegs(),height=400+legs.length*220,canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;const c=canvas.getContext('2d');c.fillStyle='#f5f5f5';c.fillRect(0,0,width,height);c.fillStyle='#fff';c.fillRect(20,20,width-40,height-40);const write=(s,x,y,size=24,color='#333',align='left')=>{c.fillStyle=color;c.font=size+'px "Microsoft YaHei",sans-serif';c.textAlign=align;c.fillText(String(s),x,y,width-80)};write('竞彩足球 · 出票参考单',45,75,32);write('1注 · '+legs.length+'串1 · '+multiplier()+'倍',45,130,25);write('投入 '+money(2*multiplier()),45,182,32);write('理论税前最高 '+money(plan.settlement.estimatedReturn),width-45,182,28,'#ed302a','right');write('请店主核对后出票 · '+(plan.ticket?'票面SP已确认':'尚未确认出票'),45,225,20,'#999');
+ legs.forEach((l,i)=>{const y=270+i*220;c.strokeStyle='#eee';c.beginPath();c.moveTo(45,y);c.lineTo(width-45,y);c.stroke();write(l.num+' · '+dt(l.kickoff)+' 北京时间',45,y+35,22,'#999');write(l.home+'  VS  '+l.away,width/2,y+85,30,'#222','center');c.fillStyle='#ef4b47';c.fillRect(45,y+110,width-90,65);write(choice(l)+'　SP '+l.sp.toFixed(2),width/2,y+152,25,'#fff','center')});const foot=270+legs.length*220;write('方案编号：'+(plan.id||'未保存预览'),45,foot+25,17,'#999');write('以实际彩票票面SP、让球与计奖规则为准',45,foot+60,18,'#999');return new Promise(resolve=>canvas.toBlob(resolve,'image/png'))}
+$('image').onclick=async()=>{const b=$('image');b.disabled=true;try{picture=await canvasTicket();if(pictureUrl)URL.revokeObjectURL(pictureUrl);pictureUrl=URL.createObjectURL(picture);$('shareImage').src=pictureUrl;$('imageDialog').showModal()}catch(e){say('图片生成失败，请使用复制出票文字')}finally{b.disabled=false}};
+$('closeImage').onclick=()=>$('imageDialog').close();$('downloadImage').onclick=()=>{const a=document.createElement('a');a.href=pictureUrl;a.download='竞彩足球参考单-'+(plan.id||'预览')+'.png';a.click()};$('shareNative').onclick=async()=>{try{const file=new File([picture],'竞彩足球参考单.png',{type:'image/png'});if(!navigator.canShare?.({files:[file]}))return say('当前浏览器请长按图片保存，或点击保存图片');await navigator.share({files:[file],title:'竞彩足球出票参考单'})}catch(e){if(e.name!=='AbortError')say('请保存图片后手动分享')}};
+$('sync').onclick=async()=>{const b=$('sync');b.disabled=true;$('syncState').textContent='正在查询正式赛果…';try{const dates=[...new Set(plan.legs.map(l=>l.matchDate||new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai'}).format(new Date(l.kickoff))))];const direct=await FootballCloud.syncDirectResults(dates);if(direct.updated){await load();$('syncState').textContent='已补全 '+direct.updated+' 场官方赛果';return}if(!direct.errors.length){await load();$('syncState').textContent='官方赛果已是最新';return}const r=await FootballCloud.api('./football-results/sync',{});await load();$('syncState').textContent=r.errors?.length?'官方赛果接口暂不可用，可在每场比赛下手动录入比分':r.updatedResults?'已更新 '+r.updatedResults+' 场赛果':'已同步正式赛果，未完赛场次继续等待'}catch(e){$('syncState').textContent=e.message}finally{b.disabled=false}};
+$('saveDraft').onclick=async()=>{const b=$('saveDraft');b.disabled=true;try{const d=await FootballCloud.save({jobId:plan.aiJobId,tier:plan.aiTier,multiple:1,expectedPrices:plan.legs});location.href='./football-plan.html?id='+d.plan.id}catch(e){say(e.message)}finally{b.disabled=false}};
+$('ticketForm').onsubmit=async e=>{e.preventDefault();$('confirmTicket').disabled=true;try{plan=await FootballCloud.api('./football-plans/'+plan.id+'/ticket',{prices:plan.legs.map((l,i)=>Number(e.target.elements['sp'+i].value)),multiple:Number($('issuedMultiple').value)});FootballCloud.changed();render();say('票面快照已保存至数据库')}catch(error){say(error.message)}finally{$('confirmTicket').disabled=false}};
+let editingResultId='';
+$('legs').onclick=event=>{
+ const button=event.target.closest('[data-manual-result]');if(!button)return;
+ editingResultId=String(button.dataset.manualResult);
+ const leg=selectedLegs().find(item=>String(item.matchId)===editingResultId);
+ const review=plan?.settlement?.reviews?.find(item=>String(item.matchId)===editingResultId);
+ const result=review?.result;
+ $('resultMatch').textContent=(leg?.num?leg.num+' · ':'')+(leg?.home||'')+' VS '+(leg?.away||'');
+ $('fullScore').value=result&&result.home!=null?result.home+':'+result.away:'';
+ $('halfScore').value=result&&result.halfHome!=null?result.halfHome+':'+result.halfAway:'';
+ $('resultDialog').showModal();
+};
+$('resultForm').onsubmit=async event=>{
+ event.preventDefault();const button=event.submitter;if(button)button.disabled=true;
+ try{await FootballCloud.manualResult(editingResultId,$('fullScore').value.trim(),$('halfScore').value.trim());FootballCloud.changed();$('resultDialog').close();await load();say('赛果已保存，方案状态已重新计算')}
+ catch(error){say(error.message)}
+ finally{if(button)button.disabled=false}
+};
+document.addEventListener('click',event=>{if(event.target.closest('[data-close-result]'))$('resultDialog').close()});
+load().then(()=>{if(plan?.legs?.some(l=>l.kickoff<Date.now()))$('sync').click()});
+</script></html>

@@ -25,7 +25,10 @@
     "package:mac:intel": "tauri build --bundles dmg --target x86_64-apple-darwin",
     "package:mac:universal": "tauri build --bundles dmg --target universal-apple-darwin",
     "package:windows": "tauri build --bundles nsis",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "cloud:build": "npm --prefix lucky-cloudflare run build",
+    "cloud:test": "npm --prefix lucky-cloudflare run build && npm --prefix lucky-cloudflare test",
+    "cloud:deploy": "npm --prefix lucky-cloudflare run deploy"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.56.2",

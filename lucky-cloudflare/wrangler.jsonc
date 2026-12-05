@@ -1,0 +1,43 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "happy-eight-pocket",
+  "main": "cloudflare/worker.mjs",
+  "compatibility_date": "2026-11-16",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": { "APP_PASSWORD_LOGIN": "disabled" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "happy-eight-pocket",
+      "database_id": "07cbc7be-6bcf-4cb9-a97a-ecdc17849ed1",
+      "migrations_dir": "drizzle"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "AI_QUEUE",
+        "queue": "happy-eight-research"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "happy-eight-research",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        "max_retries": 0,
+        "max_concurrency": 1
+      }
+    ]
+  },
+  "triggers": {
+    "crons": [
+      "*/5 * * * *",
+      "30 0 * * *"
+    ]
+  },
+  "observability": {
+    "enabled": false
+  }
+}

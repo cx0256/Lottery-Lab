@@ -1,0 +1,13 @@
+{
+  "name": "happy-eight-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test --test-concurrency=1 tests/*.test.mjs",
+    "dev": "npm run build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy",
+    "setup": "node cloudflare/setup.mjs"
+  },
+  "devDependencies": { "wrangler": "4.162.0" }
+}

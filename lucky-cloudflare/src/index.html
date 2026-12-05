@@ -1,0 +1,1299 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f5f6fa">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon192.png">
+<title>快乐8选号簿</title>
+<script src="./theme.js"></script>
+<script src="./session.js"></script>
+<link rel="stylesheet" href="./app-ui.css">
+</head>
+<body>
+<div class="app" data-nav="happy8" data-title="快乐8 · 选十">
+<header class="topbar">
+  <button class="icon-btn" id="back" aria-label="返回选号" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <h1 id="pageTitle">快乐8 · 选十</h1>
+  <button class="btn btn--ghost btn--sm" id="records" hidden>编辑</button>
+</header>
+
+<main class="page">
+<section id="choosePage">
+
+  <div class="issue-card">
+    <div class="issue-card__top">
+      <span class="eyebrow">快乐8 · 选十</span>
+      <button class="icon-btn" id="refresh" aria-label="刷新期号与开奖数据" aria-busy="false">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/></svg>
+      </button>
+    </div>
+    <p id="issue">销售期号更新中…</p>
+    <small id="deadline" hidden></small>
+    <div class="draw-block">
+      <div class="draw-block__head">
+        <span>最近开奖 · 对照参考</span>
+        <button id="toggleRecent" aria-controls="recent" aria-expanded="false">展开</button>
+      </div>
+      <div id="recent" role="region" aria-label="最近一期开奖号码" hidden><div class="loading">正在查询最近开奖…</div></div>
+    </div>
+  </div>
+
+  <section class="card machine-controls" id="machineControls">
+    <div class="section-head">
+      <h2>机选号码</h2>
+      <div class="section-actions">
+        <button class="btn btn--ghost btn--sm" id="reoptimize" hidden>重新优化</button>
+        <button class="btn btn--ghost btn--sm" id="clear">清空</button>
+      </div>
+    </div>
+    <p class="card-hint">机选目标为同一期至少一注十中十，并自动优选低撞号组合（分散 1–31 生日号、避开长连号与规律图形）。</p>
+    <div class="quick-picks" role="group" aria-label="快捷注数">
+      <button type="button" data-quick="1" aria-pressed="false"><b>1</b><span>注 · 2 元</span></button>
+      <button type="button" data-quick="5" aria-pressed="false"><b>5</b><span>注 · 10 元</span></button>
+      <button type="button" data-quick="10" aria-pressed="false"><b>10</b><span>注 · 20 元</span></button>
+    </div>
+    <div class="custom-machine">
+      <label for="count">自选注数</label>
+      <select id="count" aria-label="机选注数"></select>
+      <button class="primary" id="generate">生成方案</button>
+    </div>
+    <div class="budget-strip" id="budgetStrip">
+      <div class="budget-strip__main">
+        <span id="budgetText">本月已投 0 / 100 元</span>
+        <span class="budget-strip__hint" id="budgetHint">常规期建议 1–2 注控损，派奖或高奖池期可满配 10 注</span>
+      </div>
+      <button type="button" id="editBudget">设预算</button>
+    </div>
+  </section>
+
+  <section class="card" id="machinePlan">
+    <div class="section-head">
+      <h2>待保存方案</h2>
+      <span class="pill pill--wait" id="planIssue" hidden></span>
+    </div>
+    <p id="chance" aria-live="polite" hidden></p>
+    <p id="qualityNote" class="quality-note" hidden></p>
+    <div id="draft"></div>
+    <div id="planEmpty" class="empty">
+      <span class="empty__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h11A2.5 2.5 0 0 1 20 8.5v1a2.5 2.5 0 0 0 0 5v1a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 15.5v-1a2.5 2.5 0 0 0 0-5z"/><path d="M12 6v12" stroke-dasharray="2 3"/></svg></span>
+      <span>还没有号码<br>选好注数后，点「生成方案」即可机选并累加</span>
+    </div>
+  </section>
+
+  <button class="rule-link" id="rulesOpen">选号规则与使用说明</button>
+</section>
+
+<section id="recordsPage" hidden>
+  <div class="records-top">
+    <div class="record-source-tabs" id="recordSourceTabs" role="tablist" aria-label="记录类型">
+      <button role="tab" data-source="all" aria-selected="true">全部记录</button>
+      <button role="tab" data-source="happy8" aria-selected="false">快乐8</button>
+      <button role="tab" data-source="football" aria-selected="false">竞彩足球</button>
+    </div>
+    <div class="records-stats"><div id="stats"></div></div>
+    <div id="trendBox" hidden></div>
+    <div class="records-tabs" id="recordTabs" role="tablist" aria-label="结果筛选">
+      <button role="tab" data-filter="all" aria-selected="true">全部</button>
+      <button role="tab" data-filter="won" aria-selected="false">已猜中</button>
+      <button role="tab" data-filter="lost" aria-selected="false">未猜中</button>
+      <button role="tab" data-filter="pending" aria-selected="false">待开奖</button>
+    </div>
+  </div>
+  <p id="recordSyncNote" class="record-sync-note" role="status"></p>
+  <p id="recordSwipeHint" class="record-swipe-hint"><svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg><span>左滑单条记录露出删除按钮，点「删除」即可删除；点记录或页面空白处收起</span></p>
+  <div id="history" role="list"></div>
+  <details class="records-aux" id="auxRecords" hidden>
+    <summary id="auxSummary">AI 预测与复盘</summary>
+    <p class="muted">这里是 AI 每次预测的逐场核对结果，<strong>不是你下过的注</strong>，不计入上面的记录列表。</p>
+    <div id="modelLeaderboard" hidden></div>
+    <div id="predictionHistory">
+      <h2 class="aux-heading">AI 预测记录</h2>
+      <div id="predictionList"></div>
+    </div>
+    <div id="reviewHistory">
+      <h2 class="aux-heading">逐场预测核对</h2>
+      <div id="reviewList"></div>
+    </div>
+  </details>
+  <section class="card record-manage" id="recordManage">
+    <h2 class="section-heading">足球记录管理</h2>
+    <p class="muted">赛果每天自动同步。你也可以手动同步、录入比分或备份记录。</p>
+    <div class="detail-actions mt-12">
+      <button class="alt" id="footballSync">同步足球赛果</button>
+      <button class="alt" id="footballExport">下载备份</button>
+      <button class="alt" id="footballImport">导入备份</button>
+      <input id="footballBackupFile" type="file" accept="application/json,.json" hidden>
+    </div>
+    <p id="footballSyncState" class="muted mt-10"></p>
+  </section>
+  <section class="card pref-card">
+    <h2 class="section-heading">外观</h2>
+    <div class="seg" role="tablist" aria-label="主题">
+      <button type="button" role="tab" data-theme-value="auto" aria-selected="true">跟随系统</button>
+      <button type="button" role="tab" data-theme-value="light" aria-selected="false">浅色</button>
+      <button type="button" role="tab" data-theme-value="dark" aria-selected="false">深色</button>
+    </div>
+  </section>
+</section>
+
+<div id="detailPage" class="record-detail" hidden><div id="recordDetail"></div></div>
+</main>
+
+<footer class="bottom" id="selectionFooter">
+  <div class="total"><div><em id="basketCount">0</em> 注</div><div><em id="cost">0 元</em></div></div>
+  <button class="primary" id="footerGenerate">生成 1 注</button>
+  <button class="primary" id="save" hidden>保存记录</button>
+  <button class="outline" id="viewSavedPlan" hidden>查看方案</button>
+</footer>
+
+<footer class="bottom edit-footer" id="editFooter" hidden>
+  <button id="selectAllRecords" class="alt btn--sm">全选</button>
+  <span id="selectedRecordsCount">已选 0 条</span>
+  <button class="primary" id="deleteSelectedRecords" disabled>删除</button>
+</footer>
+
+<p role="status" id="status"></p>
+
+<dialog id="manual">
+  <form id="manualForm">
+    <h2 id="manualTitle"></h2>
+    <label>当期 20 个开奖号码
+      <textarea id="drawInput" required placeholder="按空格、逗号或换行分隔"></textarea>
+    </label>
+    <label>十中十单注奖金（元，公告未确认可留空）
+      <input id="jackpot" type="number" min="0" max="5000000" step="1">
+    </label>
+    <p><a href="https://www.cwl.gov.cn/ygkj/wqkjgg/kl8/" target="_blank" rel="noopener">查中国福彩网开奖公告 ↗</a></p>
+    <small>固定奖按该期适用的基础奖表估算。</small>
+    <div class="dialog-actions">
+      <button type="button" class="alt" id="cancel">取消</button>
+      <button type="submit" class="primary">保存并核奖</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="deleteRecords">
+  <h2 id="deleteRecordsTitle">删除记录？</h2>
+  <p id="deleteRecordsText"></p>
+  <div class="dialog-actions">
+    <button class="alt" data-close="deleteRecords">取消</button>
+    <button class="primary" id="confirmDeleteRecords">删除</button>
+  </div>
+</dialog>
+
+<dialog id="shareDialog" class="share-dialog">
+  <div class="dialog-heading">
+    <div>
+      <h2>分享投注号码</h2>
+      <small>全部注数一次展示，接收方可直接核对号码</small>
+    </div>
+    <button type="button" class="alt" data-close="shareDialog">关闭</button>
+  </div>
+  <div class="share-preview">
+    <img id="shareImage" alt="快乐8投注号码分享卡片">
+  </div>
+  <p class="share-hint" id="shareHint">手机若未自动保存，可长按上方图片保存；请以彩票终端实际出票为准。</p>
+  <div class="dialog-actions share-actions">
+    <button type="button" class="alt" id="copyShare">复制号码</button>
+    <button type="button" class="alt" id="downloadShare">保存图片</button>
+    <button type="button" class="primary" id="nativeShare">系统分享</button>
+  </div>
+</dialog>
+
+<dialog id="rules">
+  <h2>选号规则</h2>
+  <p>每期从 80 个号码中开出 20 个。任意一注固定的 10 个号全中的概率都约为 1 / 8,911,711。</p>
+  <p>同一期从零机选 1–8 注时，各注号码完全错开。9–10 注时用齐 80 个号，每个号最多用两次，每两注最多共用一个号。两种安排都让至少一注十中十的概率达到该注数的上限。</p>
+  <p>在严格保持头奖覆盖上限不变的等价解中，算法会自动优选低撞号风险组合：均摊 1–31 生日号、避开长连号、同尾集中与等差规律图形，并温和避开上期过度重号，以降低中头奖时与他人平分奖池的风险。</p>
+  <p>追加时会参考已载入的同一期记录，兼容时延续最优构造；受限时只在有限候选中搜索并做单号改进，不保证任意历史下的全局最优。账本未加载完成时按已载入记录优化，保存前可点「重新优化」重算。期号待确认时单独计算本次方案。</p>
+  <p>本期总组数超过 10 时只显示本次方案的头奖概率，并标注未纳入的期票。10 注共 20 元，最优组合的头奖概率仍约为 1 / 891,171，与同样注数的普通随机机选非常接近。</p>
+  <p>数据优先查询中国福彩网、中彩网，不可用时切换公开备用接口，并显示来源。备用源提供下一期期号，截止时间显示为参考值，以网点实际销售时间为准。</p>
+  <p>购票后再保存。记录写入数据库，云端版可跨设备查看；可在足球复盘页下载包含快乐8的 JSON 备份。奖金以当期公告为准；备用源缺少奖金额时显示待核实，活动加奖另计。手机浏览器菜单可选择安装或添加到主屏幕。</p>
+  <div class="dialog-actions"><button class="primary" data-close="rules">知道了</button></div>
+</dialog>
+
+<dialog id="budgetDialog">
+  <form id="budgetForm">
+    <h2>月度娱乐预算</h2>
+    <p class="muted">设置每月快乐8预算上限。超出预算或单次超过 20 元时仅温和提醒，不限制正常机选与保存。</p>
+    <label>每月预算上限（元）
+      <input id="budgetInput" type="number" min="20" max="10000" step="10" required>
+    </label>
+    <div class="dialog-actions">
+      <button type="button" class="alt" data-close="budgetDialog">取消</button>
+      <button type="submit" class="primary">保存预算</button>
+    </div>
+  </form>
+</dialog>
+</div>
+
+<script src="./app-shell.js"></script>
+
+<script src="./football-client.js"></script><script type="module">
+import { evaluateTicketQuality, generateJackpotRows, jackpotChanceText } from "./happy8-jackpot.js";
+import { mergeHappy8Draw, parseHappy8Prizes, settleHappy8Plan } from "./happy8-prizes.js";
+import { canvasShareCard, copyTextContent, formatPrize, shareFileNameFor, shareText } from "./happy8-share.js";
+import { computeModelLeaderboard, computeMonthlyTrend, isTransientSaveError, mergeOutboxBets, renderModelLeaderboardHTML, renderMonthlyTrendHTML } from "./records-analytics.js";
+const $=id=>document.getElementById(id), esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])), key='happy8-ledger-v1';
+const bookCacheKey='happy8-book-cache-v1', budgetStorageKey='happy8-budget-v1', outboxStorageKey='happy8-outbox-v1', MAX_PLAN_ROWS=50;
+let latestRecentNumbers=[], outboxFlushing=false;
+function loadOutbox(){try{const list=JSON.parse(localStorage.getItem(outboxStorageKey)||'[]');return Array.isArray(list)?list:[]}catch{return []}}
+function saveOutbox(list){try{if(list.length)localStorage.setItem(outboxStorageKey,JSON.stringify(list));else localStorage.removeItem(outboxStorageKey)}catch{}}
+function removeOutboxIds(ids){const cur=loadOutbox(),next=cur.filter(b=>!ids.has(b?.id));if(next.length!==cur.length)saveOutbox(next)}
+function loadMonthlyBudget(){try{const v=Number(localStorage.getItem(budgetStorageKey));return Number.isFinite(v)&&v>=20&&v<=10000?Math.round(v):100}catch{return 100}}
+function saveMonthlyBudget(v){try{localStorage.setItem(budgetStorageKey,String(v))}catch{}}
+function monthKeyOf(ts){return new Date(ts).toLocaleDateString('en-CA',{timeZone:'Asia/Shanghai'}).slice(0,7)}
+function currentMonthSpent(){const ym=monthKeyOf(Date.now());return bookMemory.bets.reduce((sum,bet)=>sum+(monthKeyOf(bet.time)===ym?2*bet.rows.length:0),0)}
+function renderBudgetStrip(){
+ const budget=loadMonthlyBudget(),spent=currentMonthSpent();
+ const draftCost=pending&&!pending.savedRecordId?2*pending.rows.length:0;
+ const total=spent+draftCost;
+ const over=total>budget,heavy=draftCost>20;
+ $('budgetText').innerHTML='本月已投 <strong>'+spent+'</strong> / <strong>'+budget+'</strong> 元'+(draftCost?'（含待保存共 '+total+' 元）':'');
+ $('budgetHint').textContent=over?'已超出本月预算，建议控制频率、等待派奖或下月再投':heavy?'当前单次方案超 20 元，常规期固定奖返奖率偏低，建议量力而行':'常规期建议 1–2 注控损，派奖或高奖池期可满配 10 注';
+ $('budgetStrip').classList.toggle('is-warn',over||heavy);
+}
+let bookMemory={bets:[],draws:{}},bookReady=false,bookFailed=false,bookLoading=null,bookQueue=Promise.resolve();
+const confirmedDuringLoad=new Map();
+function load(){return structuredClone(bookMemory)}
+function loadBookCache(){try{const c=JSON.parse(localStorage.getItem(bookCacheKey)||'null');if(c&&Array.isArray(c.bets)&&c.draws){bookMemory={...c,bets:mergeOutboxBets(c.bets,loadOutbox())};return true}}catch{}const ob=loadOutbox();if(ob.length){bookMemory={bets:mergeOutboxBets([],ob),draws:{}};return true}return false}
+function saveBookCache(){try{localStorage.setItem(bookCacheKey,JSON.stringify(bookMemory))}catch{}}
+async function flushHappy8Outbox(){
+ if(outboxFlushing)return;
+ const queued=loadOutbox();
+ if(!queued.length)return;
+ outboxFlushing=true;
+ let synced=0;
+ try{
+  const remaining=[];
+  for(const item of queued){
+   try{
+    const clean={...item};delete clean.offlinePending;
+    const {bet:saved}=await FootballCloud.api('./happy8-records/save',{bet:clean});
+    bookMemory.bets=[saved,...bookMemory.bets.filter(row=>row.id!==saved.id)];
+    synced++;
+   }catch(err){
+    if(isTransientSaveError(err))remaining.push(item);
+   }
+  }
+  saveOutbox(remaining);
+  if(synced){saveBookCache();render();updatePlan();say('已将 '+synced+' 条离线记录同步至云端');}
+ }finally{outboxFlushing=false;}
+}
+async function initializeCloudBook(){if(bookReady)return bookMemory;if(bookLoading)return bookLoading;bookLoading=(async()=>{let legacy={bets:[],draws:{}};try{legacy=JSON.parse(localStorage.getItem(key)||'{}')}catch{}let remote=await FootballCloud.api('./happy8-records');const old=(legacy.bets||[]).map(b=>({...b,id:b.id||createRecordId()}));const existing=new Set(remote.bets.map(b=>b.id));const missing=old.filter(b=>!existing.has(b.id));for(let i=0;i<missing.length;i+=100)remote=await FootballCloud.api('./happy8-records',{upserts:missing.slice(i,i+100)});const draws=Object.fromEntries(Object.entries(legacy.draws||{}).filter(([issue])=>!remote.draws[issue]));if(Object.keys(draws).length)remote=await FootballCloud.api('./happy8-records',{draws});const returnedIds=new Set(remote.bets.map(bet=>bet.id));remote.bets.unshift(...[...confirmedDuringLoad.values()].filter(bet=>!returnedIds.has(bet.id)));confirmedDuringLoad.clear();remote.bets=mergeOutboxBets(remote.bets,loadOutbox());bookMemory=remote;bookReady=true;saveBookCache();render();updatePlan();flushHappy8Outbox();return remote})().finally(()=>{bookLoading=null});return bookLoading}
+function change(fn){const operation=bookQueue.catch(()=>{}).then(async()=>{await initializeCloudBook();const before=load(),db=load();fn(db);const known=new Map(before.bets.map(b=>[b.id,b]));const upserts=db.bets.filter(b=>!known.has(b.id)&&!b.offlinePending);const next=new Set(db.bets.map(b=>b.id));const deletedIds=before.bets.filter(b=>!next.has(b.id)&&!b.offlinePending).map(b=>b.id);const draws=Object.fromEntries(Object.entries(db.draws).filter(([id,d])=>JSON.stringify(d)!==JSON.stringify(before.draws[id])));const remote=await FootballCloud.api('./happy8-records',{upserts,deletedIds,draws});bookMemory={...remote,bets:mergeOutboxBets(remote.bets,loadOutbox())};saveBookCache();render()});bookQueue=operation;return operation}
+function saveBet(bet){
+ const operation=bookQueue.catch(()=>{}).then(async()=>{
+  try{
+   const {bet:saved}=await FootballCloud.api('./happy8-records/save',{bet});
+   removeOutboxIds(new Set([saved.id]));
+   if(!bookReady)confirmedDuringLoad.set(saved.id,saved);
+   bookMemory.bets=[saved,...bookMemory.bets.filter(row=>row.id!==saved.id)];
+   saveBookCache();
+   return saved;
+  }catch(err){
+   if(!isTransientSaveError(err))throw err;
+   const localBet={...bet,offlinePending:true};
+   const rest=loadOutbox().filter(item=>item?.id!==bet.id);
+   saveOutbox([localBet,...rest]);
+   bookMemory.bets=[localBet,...bookMemory.bets.filter(row=>row.id!==bet.id)];
+   saveBookCache();
+   return localBet;
+  }
+ });
+ bookQueue=operation;
+ return operation;
+}
+
+function savedRowsForIssue(issue) {
+  if (!issue) return [];
+  return bookMemory.bets.filter(bet => String(bet.issue) === String(issue)).flatMap(bet => bet.rows);
+}
+function nums(s){const a=s.trim().split(/[\s,，、;；]+/);if(a.length!==20||a.some(x=>!/^\d{1,2}$/.test(x)||+x<1||+x>80)||new Set(a.map(Number)).size!==20)throw Error('请填写 20 个互不重复的号码，范围 01–80');return a.map(Number)}
+function balls(row,d){return '<div class="balls">'+row.map(x=>'<b class="'+(d?.numbers.includes(x)?'hit':'')+'">'+String(x).padStart(2,'0')+'</b>').join('')+'</div>'}
+let pending=restoreMachinePlan(),editing='',timer,page='choose',generatingPlan=false;
+let recordFilter='all',recordSource='all',recordsEditing=false,activeRecordId=null;
+let footballPlans=[],footballJobs=[],footballReview=null,footballPlansLoaded=false,footballNetLoaded=false,footballSyncBusy=false,footballSyncedAt=0;
+let happy8SyncBusy=false,happy8SyncedAt=0;
+const selectedRecordIds=new Set();
+const RECORD_SWIPE_WIDTH=88;
+let pendingRecordDelete=null,openRecordSwipe=null,recordSwipeGesture=null,suppressRecordActionUntil=0;
+function createRecordId(){
+ const values=crypto.getRandomValues(new Uint32Array(4));
+ return Array.from(values,value=>value.toString(16).padStart(8,'0')).join('');
+}
+function initializeRecordIds(){
+ const db=load();
+ let changed=false;
+ for(const bet of db.bets){
+  if(!bet.id){bet.id=createRecordId();changed=true;}
+ }
+ if(changed)bookMemory=db;
+}
+function say(s){$('status').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('status').textContent='',6500)}
+
+function restoreMachinePlan(){
+ try{
+  const draft=JSON.parse(localStorage.getItem('happy8-machine-plan-v1'));
+  if(!draft||!Array.isArray(draft.rows)||!draft.rows.length||draft.rows.length>MAX_PLAN_ROWS)return null;
+  if(draft.issue!==null&&!/^20\d{5}$/.test(String(draft.issue)))return null;
+  if(draft.rows.some(row=>!Array.isArray(row)||row.length!==10||new Set(row).size!==10||
+   row.some(number=>!Number.isInteger(number)||number<1||number>80)))return null;
+  draft.saving=false;return draft;
+ }catch{return null;}
+}
+function persistMachinePlan(){
+ try{
+  if(pending)localStorage.setItem('happy8-machine-plan-v1',JSON.stringify(pending));
+  else localStorage.removeItem('happy8-machine-plan-v1');
+ }catch{}
+}
+function syncQuickButtons(){
+ const current=$('count').value;
+ for(const btn of $('machineControls').querySelectorAll('button[data-quick]')){
+  btn.setAttribute('aria-pressed',String(btn.dataset.quick===current));
+ }
+}
+function updatePlan(){
+ const rows=pending?.rows||[];
+ const saved=!!pending?.savedRecordId;
+ $("save").disabled=!!pending?.saving;
+ $("save").textContent=pending?.saving?'保存中…':'保存记录';
+ $("save").setAttribute('aria-busy',String(!!pending?.saving));
+ $("generate").disabled=!!pending?.saving||generatingPlan||(!saved&&rows.length>=MAX_PLAN_ROWS);
+ syncQuickButtons();
+ $('draft').innerHTML=rows.map((row,index)=>'<div class="plan-row"><div class="row-label"><span>第 '+(index+1)+' 注</span>'+
+  (saved?'':'<button data-remove="'+index+'" aria-label="删除第 '+(index+1)+' 注">删除</button>')+'</div>'+balls(row)+'</div>').join('');
+ $('planEmpty').hidden=rows.length>0;
+ $('basketCount').textContent=rows.length;
+ $('cost').textContent=2*rows.length+' 元';
+ $('planIssue').hidden=!rows.length;
+ $('planIssue').textContent=pending?(pending.issue?'第 '+pending.issue+' 期':'正在自动匹配期号')+(saved?' · 已保存':''):'';
+ $('chance').hidden=!rows.length||saved;
+ $('chance').textContent=rows.length&&!saved?jackpotChanceText(rows, savedRowsForIssue(pending.issue)):'';
+ const quality=rows.length&&!saved?evaluateTicketQuality(rows, latestRecentNumbers):null;
+ $('qualityNote').hidden=!quality;
+ $('qualityNote').textContent=quality?quality.summary:'';
+ $('qualityNote').className='quality-note'+(quality&&quality.level!=='low'?' is-'+quality.level:'');
+ renderBudgetStrip();
+ $('save').hidden=!rows.length||saved;
+ $('viewSavedPlan').hidden=!saved;
+ $('footerGenerate').hidden=rows.length>0&&!saved;
+ $('footerGenerate').textContent=(saved?'再生成 ':'生成 ')+$('count').value+' 注';
+ $('clear').disabled=rows.length===0;
+ $('reoptimize').hidden=!pending||!!pending.savedRecordId||!!pending.saving||rows.length<2;
+ $('reoptimize').disabled=!!pending?.saving||generatingPlan;
+}
+function showPage(next){
+ page=next;
+ for(const name of ['choose','records','detail'])$(name+'Page').hidden=name!==next;
+ if(next!=='records'){recordsEditing=false;selectedRecordIds.clear();}
+ $('pageTitle').textContent={choose:'快乐8 · 选十',records:'全部记录',detail:'方案详情'}[next];
+ $('selectionFooter').hidden=next==='records'||next==='detail';
+ AppShell.setActive(next==='choose'?'happy8':'records');
+ $('records').hidden=next!=='records';
+ $('records').textContent=recordsEditing?'完成':'编辑';
+ $('back').hidden=next==='choose';
+ render();
+ if(next==='records'&&recordSource!=='happy8')ensureFootballRecords();
+ updatePlan();window.scrollTo(0,0);
+}
+function reset(){if(pending?.saving)return;pending=null;persistMachinePlan();updatePlan();}
+for(let i=1;i<=10;i++)$('count').add(new Option(i+' 注',i));
+if(pending&&pending.rows.length<=10)$('count').value=String(pending.rows.length);
+syncQuickButtons();
+$('count').onchange=()=>updatePlan();
+let currentIssue=null,refreshing=null,salesSavedAt=0;
+function salesOpen(){return currentIssue && Date.now()<currentIssue.end}
+function zhcwJSONP(parameters){
+ return new Promise((resolve,reject)=>{
+  const callback='kl8Sales'+Date.now()+Math.floor(Math.random()*100000);
+  const script=document.createElement('script');
+  const timeout=setTimeout(()=>finish(null),8000);
+  function finish(data){
+   clearTimeout(timeout);script.remove();delete window[callback];
+   if(data?.resCode==='000000')resolve(data);else reject(Error('Sales unavailable'));
+  }
+  window[callback]=finish;script.onerror=()=>finish(null);
+  const query=new URLSearchParams({...parameters,lotteryId:'6',callback});
+  script.src='https://jc.zhcw.com/port/client_json.php?'+query;
+  document.head.appendChild(script);
+ });
+}
+function applySales(data){
+ const issue=String(data.issue);
+ if(!/^20\d{5}$/.test(issue)||!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(data.saleEndTime))throw Error();
+ const end=Date.parse(data.saleEndTime.replace(' ','T')+'+08:00');
+ if(!Number.isFinite(end))throw Error();
+ currentIssue={issue,end,estimatedDeadline:!!data.estimatedDeadline};
+ if(pending&&!pending.saving&&!pending.savedRecordId&&!pending.issue&&salesOpen()){
+  pending.issue=issue;persistMachinePlan();
+  if(pending.rows.length>1)say('期号已匹配，可点「重新优化」纳入本期记录');
+ }
+ updatePlan();
+ updateCountdown();
+ $('deadline').textContent=(data.estimatedDeadline?'参考截止 ':'截止 ')+data.saleEndTime.slice(11,16)+' · '+(data.source||'中彩网');
+ $('deadline').hidden=false;
+}
+function restoreSales(){
+ try{
+  const cached=JSON.parse(localStorage.getItem('happy8-sales-v1'));
+  if(cached?.data){applySales(cached.data);salesSavedAt=Number(cached.savedAt)||0;}
+ }catch{}
+}
+function refreshIssue(force=false){
+ if(refreshing)return refreshing;
+ if(!force&&salesOpen()&&Date.now()-salesSavedAt<60000)return Promise.resolve();
+ refreshing=fetchSales(force).finally(()=>{
+  refreshing=null;
+  $('refresh').disabled=false;
+  $('refresh').classList.remove('is-refreshing');
+  $('refresh').setAttribute('aria-busy','false');
+ });
+ return refreshing;
+}
+async function fetchSales(force){
+ $('refresh').disabled=true;
+ $('refresh').classList.add('is-refreshing');
+ $('refresh').setAttribute('aria-busy','true');
+ try{
+  let data;
+  try{
+   const response=await fetch('./current',{cache:'no-store',signal:AbortSignal.timeout(11000)});
+   if(!response.ok)throw Error();
+   data=await response.json();
+  }catch{data=await zhcwJSONP({transactionType:'10001004'});}
+  applySales(data);
+  salesSavedAt=Number(data.fetchedAt)||Date.now();
+  try{localStorage.setItem('happy8-sales-v1',JSON.stringify({data,savedAt:salesSavedAt}));}catch{}
+ }catch{
+  if(!currentIssue){$('issue').textContent='销售期号暂未取得';$('deadline').textContent='点刷新按钮重试，仍可先生成号码';$('deadline').hidden=false;}
+  else updateCountdown();
+  if(force)say('暂时无法更新，已保留缓存数据');
+ }
+}
+$('refresh').onclick=()=>{refreshIssue(true);loadRecent(true);syncHappy8Draws(true,true);flushHappy8Outbox()};
+$('generate').onclick=async()=>{
+ if(pending?.saving||generatingPlan)return;
+ const addCount=Number($('count').value);
+ if(!Number.isInteger(addCount)||addCount<1||addCount>10)return say('请选择 1 至 10 注');
+ generatingPlan=true;updatePlan();
+ FootballCloud.configure().catch(()=>{});
+ try{
+  const id = salesOpen() ? currentIssue.issue : null;
+  if (id && bookMemory.draws[id]) return say('该期已有开奖结果，请刷新期号');
+  if(id&&!bookReady){
+   try{await initializeCloudBook()}
+   catch{say('记录暂不可用，本次仅按已载入记录优化')}
+  }
+  const canAccumulate=!!(pending&&!pending.savedRecordId&&(!pending.issue||!id||String(pending.issue)===String(id)));
+  const existingRows=canAccumulate?pending.rows:[];
+  if(existingRows.length+addCount>MAX_PLAN_ROWS)return say('单次待保存方案最多累计 '+MAX_PLAN_ROWS+' 注，请先保存后再继续机选');
+  const rows = generateJackpotRows(addCount, [...savedRowsForIssue(id), ...existingRows], { recentDraw: latestRecentNumbers });
+  const nextRows=[...existingRows,...rows];
+  pending={issue:id||(canAccumulate?pending.issue:null),rows:nextRows};persistMachinePlan();showPage('choose');
+  if(!id){refreshIssue();say('号码已生成，联网后自动匹配销售期号；可稍后重新优化');}
+  else if(currentMonthSpent()+2*nextRows.length>loadMonthlyBudget()){say('本月累计将超出预算（'+loadMonthlyBudget()+' 元），请理性控制投入');}
+  else if(2*nextRows.length>20){say('本次方案已达 '+(2*nextRows.length)+' 元，请注意理性控制投入');}
+ }catch(error){say('生成失败：'+(error.message||'请稍后重试'))}
+ finally{generatingPlan=false;updatePlan()}
+};
+$('reoptimize').onclick=()=>{
+ if(!pending||pending.savedRecordId||pending.saving||generatingPlan||pending.rows.length<2)return;
+ try{
+  const rows=generateJackpotRows(pending.rows.length,savedRowsForIssue(pending.issue),{ recentDraw: latestRecentNumbers });
+  pending.rows=rows;persistMachinePlan();updatePlan();say('已按当前已载入记录与防撞号策略重新优化');
+ }catch(error){say('重新优化失败：'+(error.message||'请稍后重试'))}
+};
+$('save').onclick=async()=>{
+ const plan=pending;
+ if(!plan||plan.savedRecordId||plan.saving)return;
+ plan.saving=true;
+ plan.saveId||=createRecordId();
+ persistMachinePlan();
+ updatePlan();
+ try{
+  const saved=await saveBet({issue:plan.issue||null,draft:!plan.issue,rows:plan.rows,id:plan.saveId,time:Date.now()});
+  plan.issue=saved.issue;
+  plan.rows=saved.rows;
+  plan.savedRecordId=saved.id;
+  recordFilter='all';
+  recordSource='happy8';
+  showPage('records');
+  say(saved.offlinePending?'网络暂不可用，已离线保存，联网后自动同步云端':saved.issue?'已保存本次投注':'已保存到云端草稿，销售期号待确认');
+ }catch(error){
+  say('数据库保存失败：'+error.message);
+ }finally{plan.saving=false;persistMachinePlan();updatePlan()}
+};
+
+function recordSummary(bet, draws) {
+ const draw = draws[bet.issue];
+ const summary = settleHappy8Plan(bet.rows, draw, bet.issue);
+ let label = bet.issue ? '待开奖' : '期号待确认';
+ if (summary.state === 'lost') label = '未中奖';
+ if (summary.state === 'won') label = summary.unknown ? '奖金待核实' : (summary.estimated ? '约 ' : '') + formatPrize(summary.total);
+ return { ...summary, draw, label };
+}
+
+function footballSummary(plan){
+ const s=plan.settlement||{};
+ const state=s.state==='won'?'won':s.state==='lost'?'lost':s.state==='review'?'review':'pending';
+ const label=state==='won'?Number(s.returnAmount||0).toFixed(2)+'元':state==='lost'?'未猜中':state==='review'?'待核对':'待开奖';
+ return {state,label,settlement:s};
+}
+
+function allRecords(db){
+ const happy=db.bets.map(bet=>({kind:'happy8',time:bet.time,id:bet.id,bet,summary:recordSummary(bet,db.draws)}));
+ const football=footballPlans.map(plan=>{const summary=footballSummary(plan);return{kind:'football',time:plan.time,id:plan.id,plan,state:summary.state,label:summary.label,settlement:summary.settlement}});
+ return [...happy,...football].sort((left,right)=>right.time-left.time);
+}
+
+function visibleHappyRecords(db){
+ return db.bets.slice().sort((left,right)=>right.time-left.time).filter(bet=>{
+  if(recordSource==='football')return false;
+  const state=recordSummary(bet,db.draws).state;
+  return recordFilter==='all'||recordFilter==='pending'&&state==='pending'||state===recordFilter;
+ });
+}
+
+function visibleRecords(db){
+ return allRecords(db).filter(record=>{
+  if(recordsEditing&&record.kind!=='happy8')return false;
+  if(recordSource!=='all'&&record.kind!==recordSource)return false;
+  if(recordFilter==='all')return true;
+  const state=record.kind==='happy8'?record.summary.state:record.state;
+  if(recordFilter==='pending')return state==='pending'||state==='review';
+  return state===recordFilter;
+ });
+}
+
+function renderRecordDetail(db){
+ const bet=db.bets.find(row=>row.id===activeRecordId);
+ if(!bet){
+  $('recordDetail').innerHTML='<div class="empty">该方案已删除</div>';
+  return;
+ }
+ const summary = recordSummary(bet, db.draws);
+ const { draw, results, state, wonCount, unknown, estimated, total } = summary;
+ const issue = bet.issue ? esc(bet.issue) : '';
+ const amount = state === 'pending' ? summary.label : unknown ? '待核实' : (estimated ? '约 ' : '') + formatPrize(total);
+ const status = draw ? (wonCount ? wonCount + ' 注中奖' : '未中奖') : summary.label;
+ const note = unknown ? (total ? '已算出 ' + (estimated ? '约 ' : '') + formatPrize(total) + '，另有浮动奖金额待核实。' : '浮动奖金额待当期开奖公告确认。')
+  : estimated ? '部分金额按该期固定奖标准估算，以开奖公告为准。' : draw ? '奖金以当期开奖公告为准。' : '';
+ const picks = bet.rows.map((row, index) => {
+  const result = results[index];
+  const hits = !result ? '待核对' : result.hits === 0 && result.won ? '选十全不中' : '命中 ' + result.hits + ' 个';
+  const payout = !result ? '' : !result.won ? '未中奖' : result.money === null ? '浮动奖待核实' : (result.estimated ? '约 ' : '') + formatPrize(result.money);
+  return '<li class="happy-detail__pick"><div class="happy-detail__pick-head"><span>' + (index + 1) + '. 选十单式 · ' + hits + '</span>' +
+   '<strong class="' + (result?.won ? 'is-won' : '') + '">' + payout + '</strong></div>' + balls(row, draw) + '</li>';
+ }).join('');
+ const sealText = state === 'won' ? '已中奖' : !draw ? '待开奖' : '已核对';
+ $('recordDetail').innerHTML = '<article class="happy-detail' + (state === 'won' ? ' is-has-win' : '') + '">' +
+  '<header class="happy-detail__brand"><span class="happy-detail__logo" aria-hidden="true">8</span>' +
+  '<div class="happy-detail__brandtext"><b>快乐8 · 选十</b><small>' + (issue ? '第 ' + issue + ' 期' : '期号待确认') + '</small></div>' +
+  '<span class="happy-detail__status ' + (state === 'won' ? 'is-won' : '') + '">' + status + '</span></header>' +
+  '<div class="happy-detail__ticket">' +
+  '<div class="happy-detail__totals"><div><small>投入</small><strong>' + formatPrize(2 * bet.rows.length) + '</strong><small>' + bet.rows.length + ' 注 · 1 倍</small></div>' +
+  '<div><small>奖金</small><strong class="' + (state === 'won' ? 'is-won' : '') + '">' + amount + '</strong></div></div>' +
+  (note ? '<p class="happy-detail__note">' + note + '</p>' : '') +
+  '<section class="happy-detail__draw"><div class="happy-detail__draw-head"><h3>开奖号码</h3>' +
+  '<span class="happy-detail__seal" aria-hidden="true">' + sealText + '</span></div>' +
+  (draw ? balls(draw.numbers, draw) + '<small>' + esc(draw.manual ? '手动录入' : draw.source || '来源未记录') + '</small>' : '<p>' + (issue ? '尚未取得该期开奖数据' : '确认期号后可核对开奖') + '</p>') + '</section>' +
+  '<div class="happy-detail__tear" aria-hidden="true"></div>' +
+  '<section class="happy-detail__rows"><h3>选号内容</h3><ol>' + picks + '</ol></section>' +
+  '</div>' +
+  '<footer class="happy-detail__footer"><small>方案编号 ' + esc(bet.id ? bet.id.slice(0, 16) : '本机') + ' · 保存于 ' + new Date(bet.time).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) + '</small>' +
+  '<div class="detail-actions"><button class="primary happy-detail__share" data-share="' + encodeURIComponent(bet.id) + '">分享方案</button>' +
+  (issue ? '<button class="alt" data-sync="' + issue + '">查询开奖</button><button class="alt" data-manual="' + issue + '">' +
+   (draw ? '核对 / 修正' : '手动录入') + '</button>' : '') +
+  '<button class="alt danger happy-detail__delete" data-delete-record="happy8:' + encodeURIComponent(bet.id) + '">删除这条记录</button></div></footer></article>';
+}
+
+let activeShareBet = null, sharePicture = null, sharePictureUrl = '', sharePictureData = '';
+
+function clearSharePreview() {
+ if (sharePictureUrl) URL.revokeObjectURL(sharePictureUrl);
+ sharePictureUrl = '';
+ sharePicture = null;
+ sharePictureData = '';
+ activeShareBet = null;
+ $('shareImage').removeAttribute('src');
+}
+async function openShare(bet, trigger) {
+ if (!bet) return say('该方案已删除');
+ const summary = recordSummary(bet, load().draws);
+ if (trigger) { trigger.disabled = true; trigger.dataset.label = trigger.textContent; trigger.textContent = '生成中…'; }
+ try {
+  clearSharePreview();
+  const picture = await canvasShareCard(bet, summary);
+  sharePicture = picture.blob;
+  sharePictureData = picture.dataUrl;
+  sharePictureUrl = URL.createObjectURL(picture.blob);
+  activeShareBet = bet;
+  $('shareImage').src = sharePictureUrl;
+  $('shareImage').alt = '快乐8 ' + (bet.issue ? '第 ' + bet.issue + ' 期' : '') + ' 共 ' + bet.rows.length + ' 注投注号码';
+  $('shareHint').textContent = '已生成 ' + bet.rows.length + ' 注完整号码。可保存图片、系统分享，或长按图片保存。';
+  $('shareDialog').showModal();
+ } catch (error) {
+  say('分享卡片生成失败：' + error.message);
+ } finally {
+  if (trigger) { trigger.disabled = false; trigger.textContent = trigger.dataset.label || '分享方案'; }
+ }
+}
+function shareFileName() {
+ return shareFileNameFor(activeShareBet);
+}
+async function copyShareText() {
+ if (!activeShareBet) return;
+ const content = shareText(activeShareBet, recordSummary(activeShareBet, load().draws));
+ await copyTextContent(content);
+ $('shareHint').textContent = '已复制全部投注号码，可直接粘贴发送。';
+}
+
+function emptyRecordState(){
+ const chevronR='<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+ if(recordSource==='football')return !footballPlansLoaded?'<div class="empty">正在读取足球方案…</div>':'<div class="empty">'+(recordFilter==='all'?'还没有保存过竞彩足球方案':'暂无'+({won:'已猜中',lost:'未猜中',pending:'待开奖'})[recordFilter]+'方案')+'<a class="empty-link inline-link" href="./football.html"><span>去赛事选单选比赛</span>'+chevronR+'</a></div>';
+ if(!bookReady&&!bookMemory.bets.length)return '<div class="empty">'+(bookFailed?'记录暂不可用，请下拉刷新':'正在读取记录…')+'</div>';
+ const label=({won:'已猜中',lost:'未猜中',pending:'待开奖'})[recordFilter];
+ return '<div class="empty">'+(recordFilter==='all'?(recordSource==='happy8'?'还没有保存过快乐8记录':'还没有保存过任何记录'):'暂无'+label+'记录')+'<a class="empty-link inline-link" href="./"><span>去选号</span>'+chevronR+'</a></div>';
+}
+function recordDeleteButton(kind,id,label,className,text){
+ return '<button type="button" class="'+className+'" data-delete-record="'+kind+':'+encodeURIComponent(id)+'" aria-label="'+esc(label)+'">'+
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5M14 11v5"/></svg>'+
+  '<span>'+text+'</span></button>';
+}
+function render(){
+ const db=bookMemory;
+ const existingIds=new Set(db.bets.map(bet=>bet.id));
+ for(const id of selectedRecordIds)if(!existingIds.has(id))selectedRecordIds.delete(id);
+ let spent=0,known=0,waiting=0;
+ const happyRecords=db.bets.map(bet=>{
+  const summary=recordSummary(bet,db.draws);
+  spent+=2*bet.rows.length;known+=summary.confirmed;
+  if(summary.unknown||summary.estimated||summary.state==='pending')waiting++;
+  return {kind:'happy8',time:bet.time,id:bet.id,bet,summary};
+ });
+ const footballRecords=footballPlans.map(plan=>{
+  const summary=footballSummary(plan);
+  return {kind:'football',time:plan.time,id:plan.id,plan,state:summary.state,label:summary.label,settlement:summary.settlement};
+ });
+ const all=[...happyRecords,...footballRecords].sort((left,right)=>right.time-left.time);
+ const rows=all.filter(record=>{
+  if(recordsEditing&&record.kind!=='happy8')return false;
+  if(recordSource!=='all'&&record.kind!==recordSource)return false;
+  if(recordFilter==='all')return true;
+  const state=record.kind==='happy8'?record.summary.state:record.state;
+  if(recordFilter==='pending')return state==='pending'||state==='review';
+  return state===recordFilter;
+ });
+ $('history').innerHTML=rows.map(record=>{
+  const date=new Date(record.time).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit'}).replace('/','-');
+  if(record.kind==='football'){
+   const plan=record.plan;
+   const deleteKey='football:'+encodeURIComponent(plan.id);
+   const deleteLabel='删除 '+date+' 的竞彩足球记录';
+   const deleteButton=recordsEditing?'':recordDeleteButton('football',plan.id,deleteLabel,'record-swipe-delete','删除');
+   const quickDelete=recordsEditing?'':recordDeleteButton('football',plan.id,deleteLabel,'record-quick-delete','删除');
+   return '<article class="record-list-item" role="listitem"><div class="record-swipe" data-swipe-key="'+deleteKey+'">'+deleteButton+
+    '<div class="record-swipe-content"><button class="record-summary" data-football="'+encodeURIComponent(plan.id)+'">'+
+    '<span class="record-date">'+date+'</span><span class="record-main"><span class="record-game">竞彩足球</span>'+
+    '<span class="record-issue">'+plan.legs.length+'串1 · '+plan.multiple+'倍 · '+(plan.ticket?'已确认票面':plan.source==='legacy-import'?'历史导入':'未确认出票')+'</span></span>'+
+    '<span class="record-count">1注</span>'+
+    '<span class="record-status '+record.state+'">'+record.label+'</span></button>'+quickDelete+'</div></div></article>';
+  }
+  const bet=record.bet,summary=record.summary;
+  const pressed=recordsEditing?' aria-pressed="'+selectedRecordIds.has(bet.id)+'"':'';
+  const deleteKey='happy8:'+encodeURIComponent(bet.id);
+  const deleteLabel='删除 '+date+' 的快乐8记录';
+  const deleteButton=recordsEditing?'':recordDeleteButton('happy8',bet.id,deleteLabel,'record-swipe-delete','删除');
+  const quickDelete=recordsEditing?'':recordDeleteButton('happy8',bet.id,deleteLabel,'record-quick-delete','删除');
+  return '<article class="record-list-item" role="listitem"><div class="record-swipe" data-swipe-key="'+deleteKey+'">'+deleteButton+
+   '<div class="record-swipe-content"><button class="record-summary '+(recordsEditing?'is-editing':'')+'" data-open="'+encodeURIComponent(bet.id)+'"'+pressed+'>'+
+   (recordsEditing?'<span class="record-check" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>':'')+
+   '<span class="record-date">'+date+'</span><span class="record-main"><span class="record-head-tags"><span class="record-game">快乐8</span>'+(bet.offlinePending?'<span class="record-offline-tag">待同步</span>':'')+'</span>'+
+   '<span class="record-issue">'+(bet.issue?bet.issue+'期':'草稿 · 期号待确认')+'</span></span>'+
+   '<span class="record-count">'+bet.rows.length+'注</span>'+
+   '<span class="record-status '+summary.state+'">'+summary.label+'</span></button>'+quickDelete+'</div></div></article>';
+ }).join('')||emptyRecordState();
+ $('recordSwipeHint').hidden=page!=='records'||recordsEditing||!rows.length;
+ openRecordSwipe=null;recordSwipeGesture=null;
+ renderPredictionHistory();
+ for(const tab of $('recordTabs').children){
+  const active=tab.dataset.filter===recordFilter;
+  tab.setAttribute('aria-selected',String(active));
+  tab.tabIndex=active?0:-1;
+ }
+ for(const tab of $('recordSourceTabs').children){
+  const active=tab.dataset.source===recordSource;
+  tab.setAttribute('aria-selected',String(active));
+  tab.tabIndex=active?0:-1;
+ }
+ const footballPending=footballPlans.filter(plan=>['pending','review'].includes(footballSummary(plan).state)).length;
+ const footballWon=footballPlans.filter(plan=>footballSummary(plan).state==='won').length;
+ const returnRate=spent>0?((known/spent)*100).toFixed(1)+'%':'—';
+ const monthSpent=currentMonthSpent(),monthlyBudget=loadMonthlyBudget(),pendingOutbox=loadOutbox().length;
+ $('stats').innerHTML='<div class="metrics"><div><strong>'+spent+'</strong><small>快乐8累计投入 / 元</small></div>'+
+  '<div><strong>'+known+'</strong><small>快乐8已核奖金 / 元</small></div>'+
+  '<div><strong>'+waiting+'</strong><small>快乐8待核记录 / 笔</small></div></div>'+
+  '<p class="records-stats__sub">实际返奖率 '+returnRate+' · 本月已投 '+monthSpent+' / '+monthlyBudget+' 元'+(pendingOutbox?' · '+pendingOutbox+' 条离线待同步':'')+'<br>竞彩足球方案 '+footballPlans.length+' 个 · 待开奖 '+footballPending+' 个 · 已全中 '+footballWon+' 个</p>';
+ const trendHtml=recordSource!=='football'&&!recordsEditing?renderMonthlyTrendHTML(computeMonthlyTrend(db.bets,db.draws,settleHappy8Plan)):'';
+ $('trendBox').innerHTML=trendHtml;
+ $('trendBox').hidden=!trendHtml;
+ renderBudgetStrip();
+ $('editFooter').hidden=page!=='records'||!recordsEditing;
+ $('selectedRecordsCount').textContent='已选 '+selectedRecordIds.size+' 条';
+ $('deleteSelectedRecords').disabled=selectedRecordIds.size===0;
+ const happyRows=happyRecords.filter(r=>recordSource!=='football'&&(recordFilter==='all'||recordFilter==='pending'&&r.summary.state==='pending'||r.summary.state===recordFilter)).map(r=>r.bet);
+ $('selectAllRecords').textContent=happyRows.length&&happyRows.every(bet=>selectedRecordIds.has(bet.id))?'取消全选':'全选';
+ if(page==='records')$('records').textContent=recordsEditing?'完成':'编辑';
+ if(page==='detail')renderRecordDetail(db);
+}
+
+function recordAction(event){
+ const deleteButton=event.target.closest('[data-delete-record]');
+ if(deleteButton){closeRecordSwipe();requestRecordDelete(deleteButton.dataset.deleteRecord);return;}
+ if(Date.now()<suppressRecordActionUntil){suppressRecordActionUntil=0;event.preventDefault();return;}
+ const button=event.target.closest('button');
+ if(!button)return;
+ if(openRecordSwipe&&button.closest('.record-swipe')===openRecordSwipe){closeRecordSwipe();return;}
+ if(button.dataset.football){location.href='./football-plan.html?id='+encodeURIComponent(button.dataset.football);return;}
+ if(button.dataset.open){
+  const id=decodeURIComponent(button.dataset.open);
+  if(recordsEditing){
+   if(selectedRecordIds.has(id))selectedRecordIds.delete(id);else selectedRecordIds.add(id);
+   render();
+  }else{activeRecordId=id;showPage('detail');}
+  return;
+ }
+ if(button.dataset.share){openShare(load().bets.find(bet=>bet.id===decodeURIComponent(button.dataset.share)),button);return;}
+ if(button.dataset.sync)return sync(button.dataset.sync,false,true);
+ const issue=button.dataset.manual;
+ if(!issue)return;
+ editing=issue;
+ const draw=load().draws[issue];
+ $('manualTitle').textContent='第 '+issue+'期 · 录入开奖';
+ $('drawInput').value=draw?.numbers.join(' ')||'';
+ $('jackpot').value=draw?.top??'';
+ $('manual').showModal();
+}
+
+function swipeOffset(raw){
+ const clamped=Math.min(0,raw);
+ if(clamped>=-RECORD_SWIPE_WIDTH)return clamped;
+ return Math.max(-RECORD_SWIPE_WIDTH-24,-RECORD_SWIPE_WIDTH+(clamped+RECORD_SWIPE_WIDTH)*.22);
+}
+
+function releaseSwipeRow(row){
+ // 先恢复过渡动画，下一帧再清掉拖动位移：展开时交给 is-open 固定在 -88px，收起时平滑回到 0。
+ row.classList.remove('is-dragging','is-touching');
+ requestAnimationFrame(()=>{
+  if(!row.isConnected||row.classList.contains('is-dragging'))return;
+  row.style.removeProperty('--swipe-x');
+ });
+}
+
+function closeRecordSwipe(){
+ const row=openRecordSwipe;
+ if(!row)return;
+ openRecordSwipe=null;
+ row.classList.remove('is-open');
+ releaseSwipeRow(row);
+}
+
+function recordSwipeStart(event){
+ if(recordsEditing||page!=='records'||(event.button!==undefined&&event.button!==0))return;
+ const content=event.target.closest('.record-swipe-content');
+ const row=content?.closest('.record-swipe');
+ if(!row||!row.querySelector('[data-delete-record]'))return;
+ if(openRecordSwipe&&openRecordSwipe!==row)closeRecordSwipe();
+ const wasOpen=row.classList.contains('is-open');
+ if(wasOpen){
+  openRecordSwipe=null;
+  row.classList.remove('is-open');
+  row.style.setProperty('--swipe-x',-RECORD_SWIPE_WIDTH+'px');
+ }
+ recordSwipeGesture={row,pointerId:event.pointerId,startX:event.clientX,startY:event.clientY,
+  startOffset:wasOpen?-RECORD_SWIPE_WIDTH:0,wasOpen,horizontal:false,cancelled:false,active:false};
+}
+
+function recordSwipeMove(event){
+ const gesture=recordSwipeGesture;
+ if(!gesture||gesture.pointerId!==event.pointerId||gesture.cancelled)return;
+ const dx=event.clientX-gesture.startX,dy=event.clientY-gesture.startY;
+ if(!gesture.active){
+  if(Math.abs(dx)<8&&Math.abs(dy)<8)return;
+  if(Math.abs(dy)>Math.abs(dx)){gesture.cancelled=true;return;}
+  if(dx>0&&gesture.startOffset===0){gesture.cancelled=true;return;}
+  gesture.active=true;gesture.horizontal=true;
+  gesture.row.classList.add('is-dragging');
+ }
+ if(event.cancelable)event.preventDefault();
+ gesture.row.style.setProperty('--swipe-x',Math.round(swipeOffset(gesture.startOffset+dx))+'px');
+}
+
+function recordSwipeEnd(event){
+ const gesture=recordSwipeGesture;
+ if(!gesture||gesture.pointerId!==event.pointerId)return;
+ recordSwipeGesture=null;
+ const row=gesture.row;
+ if(gesture.active){
+  const offset=swipeOffset(gesture.startOffset+event.clientX-gesture.startX);
+  const shouldOpen=offset<=-RECORD_SWIPE_WIDTH/2;
+  openRecordSwipe=null;
+  row.classList.toggle('is-open',shouldOpen);
+  if(shouldOpen)openRecordSwipe=row;
+  suppressRecordActionUntil=Date.now()+400;
+ }else if(gesture.wasOpen){
+  // 轻点已展开的行只是收起，不要顺带打开详情
+  suppressRecordActionUntil=Date.now()+350;
+ }
+ releaseSwipeRow(row);
+}
+
+function recordSwipeCancel(event){
+ const gesture=recordSwipeGesture;
+ if(!gesture||gesture.pointerId!==event.pointerId)return;
+ recordSwipeGesture=null;
+ const row=gesture.row,shouldOpen=gesture.wasOpen||row.classList.contains('is-open');
+ openRecordSwipe=null;
+ row.classList.toggle('is-open',shouldOpen);
+ if(shouldOpen)openRecordSwipe=row;
+ releaseSwipeRow(row);
+}
+
+function parseDeleteKey(value){
+ const split=String(value||'').indexOf(':');
+ if(split<1)return null;
+ const kind=value.slice(0,split),id=decodeURIComponent(value.slice(split+1));
+ if(!['happy8','football'].includes(kind)||!/^[\da-f-]{32,36}$/.test(id))return null;
+ return {kind,id};
+}
+
+function requestRecordDelete(value){
+ requestRecordDeletes([value]);
+}
+
+function requestRecordDeletes(values){
+ const targets={happy8:new Set(),football:new Set()};
+ for(const value of values){const target=parseDeleteKey(value);if(target)targets[target.kind].add(target.id);}
+ const total=targets.happy8.size+targets.football.size;
+ if(!total)return;
+ pendingRecordDelete=targets;
+ $('deleteRecordsTitle').textContent=total===1?'删除这条记录？':'删除所选记录？';
+ const detail=[];
+ if(targets.happy8.size)detail.push('快乐8 '+targets.happy8.size+' 条');
+ if(targets.football.size)detail.push('竞彩足球 '+targets.football.size+' 条');
+ $('deleteRecordsText').textContent='将删除 '+(total===1?detail[0]:detail.join('、'))+'，删除后无法恢复。';
+ $('deleteRecords').showModal();
+}
+
+function footballDateOf(item){
+ if(item?.matchDate)return item.matchDate;
+ const kickoff=Number(item?.kickoff);
+ return Number.isFinite(kickoff)?new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai'}).format(new Date(kickoff)):null;
+}
+function footballDates(){
+ const now=Date.now(),dates=[];
+ for(const plan of footballPlans){
+  const state=footballSummary(plan).state;
+  if(state!=='pending'&&state!=='review')continue;
+  for(const leg of plan.legs||[])if(!leg.kickoff||leg.kickoff<now)dates.push(footballDateOf(leg));
+ }
+ const pendingReviewJobs=new Set((footballReview?.primaryRows||[]).filter(r=>!['correct','incorrect'].includes(r.state)).map(r=>r.jobId));
+ for(const job of footballJobs){
+  if(footballReview&&!pendingReviewJobs.has(job.id))continue;
+  for(const fixture of job.fixtures||[]){
+   const kickoff=fixture.matchDate?Date.parse(fixture.matchDate+'T'+(fixture.matchTime||'00:00')+'+08:00'):0;
+   if((!kickoff||kickoff<now)&&(!footballReview||now-kickoff<14*86400000))dates.push(footballDateOf(fixture));
+  }
+ }
+ return [...new Set(dates.filter(Boolean))];
+}
+const footballCacheKey='football-records-cache-v1';
+function loadFootballCache(){try{const c=JSON.parse(localStorage.getItem(footballCacheKey)||'null');if(c&&Array.isArray(c.plans)){footballPlans=c.plans||[];footballJobs=c.jobs||[];footballReview=c.review||null;footballPlansLoaded=true;return true}}catch{}return false}
+function saveFootballCache(){try{localStorage.setItem(footballCacheKey,JSON.stringify({plans:footballPlans,jobs:footballJobs,review:footballReview,savedAt:Date.now()}))}catch{}}
+async function loadFootballRecords(){
+ const results=await Promise.allSettled([FootballCloud.api('./football-plans'),FootballCloud.api('./ai-jobs'),FootballCloud.api('./football-review')]);
+ const errors=[];
+ if(results[0].status==='fulfilled')footballPlans=results[0].value.plans||[];else errors.push(results[0].reason?.message||'方案');
+ if(results[1].status==='fulfilled')footballJobs=Array.isArray(results[1].value)?results[1].value:results[1].value.jobs||[];else errors.push(results[1].reason?.message||'AI预测');
+ if(results[2].status==='fulfilled')footballReview=results[2].value;else errors.push(results[2].reason?.message||'复盘');
+ if(!errors.length)saveFootballCache();
+ footballPlansLoaded=true;footballNetLoaded=true;
+ if(errors.length&&page==='records')$('recordSyncNote').textContent='部分足球记录暂未取得（显示上次缓存）：'+errors.join('；');
+ if(page==='records')render();
+}
+function jobReview(job){
+ const rows=(footballReview?.primaryRows||[]).filter(row=>row.jobId===job.id);
+ return {rows,decided:rows.filter(row=>['correct','incorrect'].includes(row.state)).length,correct:rows.filter(row=>row.state==='correct').length,pending:rows.filter(row=>!['correct','incorrect'].includes(row.state)).length};
+}
+function renderPredictionHistory(){
+ const jobs=(footballJobs||[]).filter(job=>job.report||job.status==='completed').sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+ const reviews=footballReview?.primaryRows||[],visible=!recordsEditing&&recordSource!=='happy8'&&recordFilter==='all';
+ const aux=$('auxRecords');
+ const leaderboardHtml=renderModelLeaderboardHTML(computeModelLeaderboard(footballJobs,reviews,footballPlans));
+ $('modelLeaderboard').innerHTML=leaderboardHtml;
+ $('modelLeaderboard').hidden=!leaderboardHtml;
+ $('auxSummary').textContent='AI预测与复盘（非投注记录） · '+(jobs.length?jobs.length+' 次预测':'')+((jobs.length&&reviews.length)?' / ':'')+(reviews.length?reviews.length+' 场核对':'');
+ $('predictionHistory').hidden=!jobs.length;
+ $('predictionList').innerHTML=jobs.map(job=>{
+  const review=jobReview(job),date=new Date(job.createdAt||job.startedAt||Date.now()).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit'}).replace('/','-');
+  const matchCount=job.matchCount??job.fixtures?.length??0;
+  const modelTag=job.modelId?(job.providerName?job.providerName+' / ':'')+job.modelId+' · ':'';
+  const summary=review.rows.length?'命中 '+review.correct+' / 已判定 '+review.decided+(review.pending?' · 待定 '+review.pending:''):(job.message||'查看预测');
+  return '<button class="prediction-row" data-job="'+encodeURIComponent(job.id)+'"><span><strong>'+date+' · '+matchCount+'场预测</strong><small>'+esc(modelTag+(job.message||'已生成方案'))+'</small></span><span class="prediction-row__meta"><span>'+esc(summary)+'</span><svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span></button>';
+ }).join('');
+ const labels={correct:'命中',incorrect:'未命中',pending:'待开奖',review:'待核对'},markets={had:'胜平负',hhad:'让球胜平负',crs:'比分',ttg:'总进球',hafu:'半全场'};
+ $('reviewHistory').hidden=!reviews.length;
+ $('reviewList').innerHTML=reviews.map(row=>'<button class="review-record" data-job="'+encodeURIComponent(row.jobId)+'"><div class="review-head"><strong>'+esc(row.home)+' VS '+esc(row.away)+'</strong><span class="review-state '+esc(row.state)+'">'+labels[row.state]+'</span></div><p>'+esc(markets[row.market]||row.market)+' · 原选项 '+esc(row.choice)+(row.actualChoice?' → 实际 '+esc(row.actualChoice):'')+'</p><p>'+esc(row.reason)+'</p></button>').join('');
+ aux.hidden=!visible||(!jobs.length&&!reviews.length&&!leaderboardHtml);
+}
+async function syncFootballResults(manual=false){
+ if(footballSyncBusy)return;
+ const dates=footballDates();
+ if(!dates.length){footballSyncedAt=Date.now();if(manual)say('暂无可同步的已开赛记录');$('footballSyncState').textContent='暂无可同步的已开赛记录';return}
+ footballSyncBusy=true;const button=$('footballSync');button.disabled=true;$('footballSyncState').textContent='正在直连官方赛果…';
+ try{
+  const result=await FootballCloud.syncDirectResults(dates);
+  footballSyncedAt=Date.now();await loadFootballRecords();
+  if(result.updated){say('已补全 '+result.updated+' 场官方赛果');$('recordSyncNote').textContent='';}
+  else if(result.errors.length){$('recordSyncNote').textContent='官方赛果接口在当前网络不可用，可在足球方案详情里手动录入比分。';}
+  else $('recordSyncNote').textContent='官方赛果已是最新。';
+  $('footballSyncState').textContent='已检查 '+result.dates+' 个比赛日'+(result.updated?'，更新 '+result.updated+' 场':'，暂无新赛果')+(result.errors.length?'；'+result.errors.length+' 个日期失败':'');
+ }catch(error){$('recordSyncNote').textContent='赛果同步失败：'+error.message;}
+ finally{footballSyncBusy=false;button.disabled=false}
+}
+async function ensureFootballRecords(){
+ if(!footballNetLoaded)await loadFootballRecords();
+ if(!footballSyncBusy&&Date.now()-footballSyncedAt>180000)syncFootballResults(false);
+}
+$('history').onclick=recordAction;
+$('history').addEventListener('pointerdown',recordSwipeStart);
+document.addEventListener('pointermove',recordSwipeMove,{passive:false});
+document.addEventListener('pointerup',recordSwipeEnd);
+document.addEventListener('pointercancel',recordSwipeCancel);
+window.addEventListener('scroll',closeRecordSwipe,{passive:true});
+document.addEventListener('pointerdown',event=>{if(openRecordSwipe&&!event.target.closest('.record-swipe'))closeRecordSwipe()},{passive:true});
+window.addEventListener('blur',()=>{if(recordSwipeGesture){recordSwipeGesture.row.classList.remove('is-dragging');recordSwipeGesture=null}closeRecordSwipe()});
+$('recordDetail').onclick=recordAction;
+$('shareDialog').addEventListener('close',clearSharePreview);
+$('copyShare').onclick=()=>copyShareText().catch(()=>{$('shareHint').textContent='复制受限，请保存图片或长按图片分享。'});
+$('downloadShare').onclick=()=>{
+ if(!sharePicture||!activeShareBet)return;
+ if(window.PocketBridge&&typeof window.PocketBridge.saveImage==='function'){
+  const saved=window.PocketBridge.saveImage(sharePictureData,shareFileName());
+  $('shareHint').textContent=saved?'已保存到手机相册（Pictures/快乐8选号簿）。':'保存失败，请检查相册权限后重试。';
+  return;
+ }
+ const link=document.createElement('a');
+ link.href=sharePictureUrl;
+ link.download=shareFileName();
+ document.body.append(link);link.click();link.remove();
+ $('shareHint').textContent='图片已交给系统保存；若未出现文件，请长按上方图片保存。';
+};
+$('nativeShare').onclick=async()=>{
+ if(!sharePicture||!activeShareBet)return;
+ const content=shareText(activeShareBet,recordSummary(activeShareBet,load().draws));
+ if(window.PocketBridge&&typeof window.PocketBridge.shareImage==='function'){
+  const shared=window.PocketBridge.shareImage(sharePictureData,shareFileName(),content);
+  if(shared){$('shareHint').textContent='已打开系统分享，请选择要发送的应用。';return}
+ }
+ const file=new File([sharePicture],'快乐8投注号码-'+(activeShareBet.issue||'待确认期号')+'.png',{type:'image/png'});
+ if(!navigator.share||!navigator.canShare?.({files:[file]})){$('shareHint').textContent='当前客户端不支持系统分享，请保存图片后发送。';return}
+ try{await navigator.share({files:[file],title:'快乐8投注号码分享',text:content});$('shareHint').textContent='已打开系统分享。'}
+ catch(error){if(error.name!=='AbortError')$('shareHint').textContent='系统分享未完成，请保存图片后发送。'}
+};
+$('predictionList').onclick=event=>{const button=event.target.closest('[data-job]');if(button)location.href='./ai.html?job='+encodeURIComponent(button.dataset.job)};
+$('reviewList').onclick=event=>{const button=event.target.closest('[data-job]');if(button)location.href='./ai.html?job='+encodeURIComponent(button.dataset.job)};
+$('footballSync').onclick=()=>syncFootballResults(true);
+$('footballExport').onclick=async()=>{try{await FootballCloud.backup();say('备份已下载，不含API密钥')}catch(error){say(error.message)}};
+$('footballImport').onclick=()=>$('footballBackupFile').click();
+$('footballBackupFile').onchange=async event=>{const file=event.target.files[0];if(!file)return;try{const result=await FootballCloud.restore(file);say('已恢复 '+result.restored+' 个缺失方案');await loadFootballRecords();await syncFootballResults(true)}catch(error){say(error.message)}finally{event.target.value=''}};
+$('recordTabs').onclick=event=>{
+ const filter=event.target.closest('[data-filter]')?.dataset.filter;
+ if(!filter)return;
+ recordFilter=filter;selectedRecordIds.clear();render();
+};
+$('recordTabs').onkeydown=event=>{
+ const tabs=Array.from($('recordTabs').children);
+ const index=tabs.findIndex(tab=>tab.dataset.filter===recordFilter);
+ const target={ArrowRight:(index+1)%tabs.length,ArrowLeft:(index+tabs.length-1)%tabs.length,Home:0,End:tabs.length-1}[event.key];
+ if(target===undefined)return;
+ event.preventDefault();tabs[target].click();tabs[target].focus();
+};
+$('recordSourceTabs').onclick=event=>{
+ const source=event.target.closest('[data-source]')?.dataset.source;
+ if(!source)return;
+ recordSource=source;recordFilter='all';recordsEditing=false;selectedRecordIds.clear();render();
+ if(source!=='happy8')ensureFootballRecords();
+};
+$('selectAllRecords').onclick=()=>{
+ const rows=visibleHappyRecords(load());
+ const clear=rows.every(bet=>selectedRecordIds.has(bet.id));
+ for(const bet of rows){if(clear)selectedRecordIds.delete(bet.id);else selectedRecordIds.add(bet.id);}
+ render();
+};
+$('deleteSelectedRecords').onclick=()=>{
+ if(!selectedRecordIds.size)return;
+ requestRecordDeletes([...selectedRecordIds].map(id=>'happy8:'+encodeURIComponent(id)));
+};
+$('confirmDeleteRecords').onclick=async()=>{
+ if(!pendingRecordDelete)return;
+ const targets=pendingRecordDelete,happyIds=new Set(targets.happy8),footballIds=[...targets.football];
+ const total=happyIds.size+footballIds.length;
+ const button=$('confirmDeleteRecords');
+ if(button.disabled)return;
+ button.disabled=true;
+ const buttonText=button.textContent;
+ button.textContent='删除中…';
+ let happyDeleted=0,footballDeleted=0,failures=[];
+ try{
+  if(happyIds.size){
+   const outboxIds=new Set(loadOutbox().map(item=>item?.id).filter(id=>happyIds.has(id)));
+   removeOutboxIds(happyIds);
+   const remoteIds=[...happyIds].filter(id=>!outboxIds.has(id));
+   if(remoteIds.length){
+    const remoteSet=new Set(remoteIds);
+    await change(db=>{
+     const remaining=db.bets.filter(bet=>!happyIds.has(bet.id));
+     happyDeleted=db.bets.length-remaining.length+outboxIds.size;db.bets=remaining;
+    });
+   }else{
+    const beforeLen=bookMemory.bets.length;
+    bookMemory.bets=bookMemory.bets.filter(bet=>!happyIds.has(bet.id));
+    happyDeleted=Math.max(outboxIds.size,beforeLen-bookMemory.bets.length);
+    saveBookCache();
+   }
+  }
+  for(const id of footballIds){
+   try{await FootballCloud.removePlan(id);footballPlans=footballPlans.filter(plan=>plan.id!==id);footballDeleted++}
+   catch(error){failures.push(error.message||'足球记录删除未完成')}
+  }
+  if(footballDeleted){saveFootballCache();FootballCloud.changed()}
+  recordsEditing=false;selectedRecordIds.clear();pendingRecordDelete=null;
+  $('deleteRecords').close();
+  if(page==='detail'&&activeRecordId&&happyIds.has(activeRecordId)){activeRecordId=null;showPage('records')}
+  else render();
+  const deleted=happyDeleted+footballDeleted;
+  say(failures.length?'已删除 '+deleted+' 条，'+failures.length+' 条足球记录失败：'+failures[0]:'已删除 '+deleted+' 条记录');
+ }catch(error){
+  $('deleteRecordsText').textContent='删除失败：'+error.message+'。记录未删除，可稍后重试。';
+ }finally{
+  button.disabled=false;button.textContent=buttonText;
+ }
+};
+
+function officialURL(id){return 'https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice?name=kl8&pageNo=1&pageSize=1&systemType=PC&issueStart='+id+'&issueEnd='+id}
+function normalizeZhcw(data){
+ if(data.resCode!=='000000'||!Array.isArray(data.data))throw Error('开奖数据不完整');
+ return {source:'中彩网',result:data.data.map(row=>({
+  code:String(row.issue),red:row.frontWinningNum.replace(/\s+/g,','),date:row.openTime,
+  prizegrades:(row.winnerDetails||[]).map(grade=>({type:grade.awardEtc,typemoney:grade.baseBetWinner?.awardMoney}))
+ }))};
+}
+async function drawData(id,force=false){
+ try{
+  const base=location.protocol==='file:'?officialURL(id):id?'./draw/'+id:'./recent';
+  const url=force&&location.protocol!=='file:'?base+(base.includes('?')?'&':'?')+'force=1':base;
+  const response=await fetch(url,{signal:AbortSignal.timeout(19000)});
+  if(!response.ok)throw Error();
+  const data=await response.json();
+  if(!data.result?.length)throw Error();
+  return data;
+ }catch{
+  const parameters={transactionType:'10001001',type:id?'1':'0',issueCount:id?'0':'100',pageNum:'1',pageSize:'100'};
+  if(id){parameters.startIssue=id;parameters.endIssue=id;}
+  return normalizeZhcw(await zhcwJSONP(parameters));
+ }
+}
+function drawEquivalent(a,b){
+ if(!a||!b||!Array.isArray(a.numbers)||!Array.isArray(b.numbers))return false;
+ const awardsA=Object.entries(a.awards||{}).sort(([x],[y])=>x-y),awardsB=Object.entries(b.awards||{}).sort(([x],[y])=>x-y);
+ return a.manual===b.manual&&a.awardsConfirmed===b.awardsConfirmed&&a.source===b.source&&a.top===b.top&&
+  a.numbers.length===b.numbers.length&&a.numbers.every((number,index)=>number===b.numbers[index])&&
+  JSON.stringify(awardsA)===JSON.stringify(awardsB);
+}
+async function sync(id,quiet=false,force=false){
+ if(!/^20\d{5}$/.test(String(id))){if(!quiet)say("此方案尚未确认销售期号，不能核奖。号码已安全保存在云端草稿中。");return false;}
+ let incoming;
+ try{
+  const data=await drawData(id,force),row=data.result.find(r=>String(r.code)===String(id));
+  if(!row)throw Error();
+  const numbers = nums(row.red);
+  const { top, awards } = parseHappy8Prizes(row.prizegrades);
+  incoming = { numbers, top, awards, awardsConfirmed: Object.keys(awards).length === 6,
+   source: data.source || '联网开奖数据', manual: false };
+ }catch{if(!quiet)say('尚未取得本期开奖。可稍后重查，或按官方公告手动录入。');return false;}
+ const current=load().draws[id];
+ if(drawEquivalent(current,mergeHappy8Draw(current,incoming))){
+  if(!quiet)say('第 '+id+' 期开奖已是最新');
+  return true;
+ }
+ try{
+  await change(db => { db.draws[id] = mergeHappy8Draw(db.draws[id],incoming); });
+ }catch(error){if(!quiet)say('开奖数据已取得，但写入记录失败：'+(error.message||'请稍后重试'));return false;}
+ if(!quiet)say('已核对第 '+id+' 期');
+ return true;
+}
+async function syncHappy8Draws(manual=false,force=false){
+ if(happy8SyncBusy)return;
+ if(!manual&&Date.now()-happy8SyncedAt<60000)return;
+ if(!bookReady){
+  try{await initializeCloudBook()}
+  catch(error){if(!bookMemory.bets.length){if(manual)say('记录暂不可用，请检查网络后重试');return;}}
+ }
+ const db=load(),issues=[...new Set(db.bets.map(bet=>String(bet.issue)).filter(id=>/^20\d{5}$/.test(id)))];
+ const wanted=issues.filter(id=>{
+  const newest=Math.max(0,...db.bets.filter(bet=>String(bet.issue)===id).map(bet=>Number(bet.time)||0));
+  const draw=db.draws[id];
+  if(!draw)return !newest||Date.now()-newest<30*86400000;
+  if(draw.manual||draw.awardsConfirmed===true)return false;
+  const updated=Number(draw.updatedAt)||newest;
+  return !updated||Date.now()-updated<7*86400000;
+ });
+ happy8SyncedAt=Date.now();
+ if(!wanted.length){if(manual)say('开奖记录已是最新');return;}
+ happy8SyncBusy=true;
+ try{
+  let updated=0;
+  const remaining=[];
+  let recentRows=[];
+  try{
+   const recentData=await drawData(undefined,force);
+   recentRows=recentData?.result||[];
+   const recentSource=recentData?.source||'联网开奖数据';
+   const updates={};
+   for(const id of wanted){
+    const row=recentRows.find(r=>String(r.code)===String(id));
+    if(!row){remaining.push(id);continue;}
+    try{
+     const numbers=nums(row.red);
+     const {top,awards}=parseHappy8Prizes(row.prizegrades);
+     const incoming={numbers,top,awards,awardsConfirmed:Object.keys(awards).length===6,source:recentSource,manual:false};
+     const cur=load().draws[id];
+     if(!drawEquivalent(cur,mergeHappy8Draw(cur,incoming)))updates[id]=incoming;
+    }catch{remaining.push(id);}
+   }
+   const updateIds=Object.keys(updates);
+   if(updateIds.length){
+    await change(d=>{for(const id of updateIds)d.draws[id]=mergeHappy8Draw(d.draws[id],updates[id]);});
+    updated+=updateIds.length;
+   }
+  }catch{remaining.push(...wanted);}
+  if(remaining.length){
+   const results=await Promise.all(remaining.map(id=>sync(id,true,force).catch(()=>false)));
+   updated+=results.filter(Boolean).length;
+  }
+  if(manual)say(updated?'已核对 '+updated+' 期开奖':'暂未取得新开奖，稍后会自动重试');
+ }finally{happy8SyncBusy=false;}
+}
+$('cancel').onclick=()=>$('manual').close();$('manualForm').onsubmit=async e=>{e.preventDefault();try{const numbers=nums($('drawInput').value),top=$('jackpot').value===''?null:Number($('jackpot').value);await change(db=>db.draws[editing]={numbers,top,manual:true});$('manual').close();say('已重新核算本期全部记录')}catch(err){alert(err.message)}};
+initializeRecordIds();
+window.addEventListener('storage',event=>{if(event.key===bookCacheKey){loadBookCache();updatePlan()}initializeRecordIds();render()});window.addEventListener('error',()=>say('操作未完成，请检查网络和数据库连接。'));render();
+
+function updateCountdown(){
+ if(!currentIssue)return;
+ const seconds=Math.max(0,Math.floor((currentIssue.end-Date.now())/1000));
+ const h=String(Math.floor(seconds/3600)).padStart(2,'0'),m=String(Math.floor(seconds/60)%60).padStart(2,'0'),s=String(seconds%60).padStart(2,'0');
+ $('issue').innerHTML='<span class="issue-number">销售期 '+currentIssue.issue+'期</span><span class="countdown-group">'+(seconds?(currentIssue.estimatedDeadline?'参考截止 ':'距截止 ')+'<strong>'+h+':'+m+':'+s+'</strong>':'已停售 · 等待新期号')+'</span>';
+}
+$('clear').onclick=reset;
+$('footerGenerate').onclick=()=>$('generate').click();
+$('machineControls').onclick=event=>{
+ const count=event.target.closest("button[data-quick]")?.dataset.quick;
+ if(count){$('count').value=count;updatePlan()}
+};
+$('viewSavedPlan').onclick=()=>{if(pending?.savedRecordId){activeRecordId=pending.savedRecordId;showPage('detail')}};
+$('back').onclick=()=>showPage(page==='detail'?'records':'choose');
+$('records').onclick=()=>{
+ if(page==='records'){if(!recordsEditing&&recordSource==='football'){recordSource='happy8';recordFilter='all';}recordsEditing=!recordsEditing;selectedRecordIds.clear();render();}
+ else showPage(page==='detail'?'choose':'records');
+};
+$('rulesOpen').onclick=()=>$('rules').showModal();
+$('editBudget').onclick=()=>{$('budgetInput').value=String(loadMonthlyBudget());$('budgetDialog').showModal();};
+$('budgetForm').onsubmit=e=>{
+ e.preventDefault();
+ const v=Math.round(Number($('budgetInput').value));
+ if(!Number.isFinite(v)||v<20||v>10000)return say('请输入 20 至 10000 元的预算');
+ saveMonthlyBudget(v);$('budgetDialog').close();render();updatePlan();say('已更新月度预算为 '+v+' 元');
+};
+document.addEventListener('click',e=>{const id=e.target.dataset.close;if(id)$(id).close()});
+$('draft').onclick=e=>{
+ const index=e.target.dataset.remove;if(index===undefined||!pending||pending.savedRecordId||pending.saving)return;
+ pending.rows.splice(Number(index),1);if(!pending.rows.length)pending=null;
+ persistMachinePlan();updatePlan();
+};
+$('toggleRecent').onclick=()=>{
+ $('recent').hidden=!$('recent').hidden;
+ $('toggleRecent').setAttribute('aria-expanded',String(!$('recent').hidden));
+ $('toggleRecent').textContent=$('recent').hidden?'展开':'收起';
+ if(!$('recent').hidden)loadRecent();
+};
+let recentRequest=null,recentSavedAt=0;
+function loadRecent(force=false){
+ if(recentRequest)return recentRequest;
+ if(!force&&Date.now()-recentSavedAt<120000)return Promise.resolve();
+ recentRequest=fetchRecent(force).finally(()=>{recentRequest=null});
+ return recentRequest;
+}
+function renderRecent(data){
+ const latest=(data.result||[])
+  .filter(row=>/^20\d{5}$/.test(String(row.code)))
+  .sort((a,b)=>String(b.code).localeCompare(String(a.code)))[0];
+ if(!latest)throw Error();
+ const numbers=nums(latest.red);
+ latestRecentNumbers=numbers;
+ if(pending&&!pending.savedRecordId)updatePlan();
+ const date=String(latest.date||'').slice(0,10);
+ const dateLabel=/^\d{4}-\d{2}-\d{2}$/.test(date)?'<br><small>'+date+'</small>':'';
+ $('recent').innerHTML='<div class="recent-row"><span>'+latest.code+'期'+dateLabel+'</span><div class="recent-numbers">'+numbers.map(number=>'<span>'+String(number).padStart(2,'0')+'</span>').join('')+'</div></div>';
+ const drawTime=Date.parse(date+'T21:30:00+08:00');
+ const notes=[data.source];
+ if(Number.isFinite(drawTime)&&Date.now()-drawTime>36*3600000)notes.push('数据可能滞后');
+ if(latest.awardsConfirmed===false)notes.push('浮动奖金待官方确认');
+ const text=notes.filter(Boolean).join(' · ');
+ if(text){
+  const note=document.createElement('div');
+  note.className='recent-note';
+  note.textContent=text;
+  $('recent').append(note);
+ }
+}
+async function fetchRecent(force=false){
+ let cached=false;
+ try{
+  const saved=JSON.parse(localStorage.getItem('happy8-recent-v1'));
+  const data=saved?.data||saved;
+  if(data){renderRecent(data);cached=true;recentSavedAt=Number(saved.savedAt)||0;}
+ }catch{}
+ if(!force&&Date.now()-recentSavedAt<120000)return;
+ try{
+  const data=await drawData();
+  renderRecent(data);
+  recentSavedAt=Number(data.fetchedAt)||Date.now();
+  try{localStorage.setItem('happy8-recent-v1',JSON.stringify({data,savedAt:recentSavedAt}));}catch{}
+ }catch{if(!cached){$('recent').innerHTML='<div class="loading">开奖数据暂未取得，收起后重新展开可重试</div>';}}
+}
+const initialParams=new URLSearchParams(location.search);
+if(['all','happy8','football'].includes(initialParams.get('type')))recordSource=initialParams.get('type');
+AppShell.onNavigate=tab=>{
+ if(tab==='happy8'||tab==='records'){
+  const target=tab==='happy8'?'choose':'records';
+  if(page!==target){
+   showPage(target);
+   history.replaceState(null,'',target==='choose'?'./':'./?view=records');
+  }
+  return true;
+ }
+ return false;
+};
+showPage(initialParams.get('view')==='records'?'records':'choose');restoreSales();setInterval(updateCountdown,1000);
+
+refreshIssue();loadRecent();
+setInterval(()=>{if(!document.hidden){refreshIssue();loadRecent();syncHappy8Draws();flushHappy8Outbox()}},60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshIssue();loadRecent();syncHappy8Draws();flushHappy8Outbox()}});
+window.addEventListener('online',()=>{flushHappy8Outbox();refreshIssue(true);syncHappy8Draws()});
+loadBookCache();loadFootballCache();render();updatePlan();FootballCloud.configure().catch(()=>{});(async()=>{try{await initializeCloudBook()}catch(e){bookFailed=true;render();return}await syncHappy8Draws(false)})();if(location.protocol==='https:'&&'serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(()=>{});
+</script></html>

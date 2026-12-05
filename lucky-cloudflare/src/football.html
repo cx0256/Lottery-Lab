@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f5f6fa">
+<title>竞彩足球 · 预测与方案</title>
+<script src="./theme.js"></script>
+<script src="./session.js"></script>
+<link rel="stylesheet" href="./app-ui.css">
+</head>
+<body>
+<div class="app" data-nav="football" data-title="竞彩足球">
+<header class="topbar">
+  <a class="icon-btn" href="./" aria-label="回到选号"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></a>
+  <h1>竞彩足球</h1>
+  <button class="icon-btn" id="refresh" aria-label="刷新赛单"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/></svg></button>
+</header>
+
+<main class="page">
+<div id="matchesPage">
+  <div class="toolbar">
+    <select id="date" aria-label="销售日期"></select>
+    <a class="btn btn--primary" href="./ai.html"><svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2l2.4 6.2 6.2 2.4-6.2 2.4L12 20.4l-2.4-6.2L3.4 11.8l6.2-2.4z"/></svg><span>AI 预测</span><svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>
+  </div>
+  <div class="filter-row" id="leagueFilter" hidden></div>
+  <p class="muted updated-note" id="updated">正在查询官方赛单…</p>
+  <div id="matches"><div class="empty">赛单加载中…</div></div>
+  <div id="offlinePanel" class="offline-panel" hidden>
+    <div class="info-card">
+      <h3>竞彩足球交易时间</h3>
+      <div class="kv"><span>周一至周五</span><b>11:00 – 22:00</b></div>
+      <div class="kv"><span>周六、周日</span><b>11:00 – 23:00</b></div>
+      <div class="kv"><span>当前状态</span><b id="offlineStatus">未开售</b></div>
+      <p>开售后页面会自动刷新赛单；也可点右上角刷新立即查询。</p>
+    </div>
+    <div class="info-card info-card--accent">
+      <h3>玩法说明</h3>
+      <p>· 五种玩法：胜平负、让球胜平负、比分、总进球、半全场；每场单选。</p>
+      <p>· 单关需选 1 场，过关可串 2–8 场；比分/半全场最多串 4 场，总进球最多 6 场。</p>
+      <p>· 列表中的「SP 首选」仅由赔率倒数推算，反映市场定价，不代表命中概率。</p>
+    </div>
+  </div>
+</div>
+</main>
+
+<footer class="footer" id="footer">
+  <div class="footer-controls">
+    <button class="alt" id="clear">清空</button>
+    <span class="pill" id="pass">未选比赛</span>
+    <label>倍数 <input id="multiple" type="number" min="1" step="1" value="1"></label>
+  </div>
+  <div class="footer-total">
+    <span>投入 <b id="cost">0元</b> · 预计 <b class="red" id="bonus">0元</b></span>
+    <button class="primary" id="save">保存方案</button>
+  </div>
+  <p class="muted" id="validation">选择比赛后计算串关</p>
+</footer>
+
+<dialog id="marketsDialog">
+  <div class="dialog-heading"><h2 id="marketHeading"></h2><button data-close="marketsDialog">关闭</button></div>
+  <div id="allMarkets"></div>
+</dialog>
+
+<dialog id="resultsDialog">
+  <form id="resultForm">
+    <h2>按官方公告录入赛果</h2>
+    <p class="muted">填写常规时间 90 分钟（含伤停补时）结果。半全场玩法需同时填写半场。</p>
+    <div id="resultInputs"></div>
+    <div class="dialog-actions">
+      <button type="button" class="alt" data-close="resultsDialog">取消</button>
+      <button type="submit" class="primary">核算奖金</button>
+    </div>
+  </form>
+</dialog>
+
+<p id="status" role="status"></p>
+</div>
+
+<script src="./app-shell.js"></script>
+
+<script src="./football-client.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const feedKey='football-feed-v1',draftKey='football-draft-v1',savedKey='football-plans-v1';
+const marketNames={had:'胜平负',hhad:'让球胜平负',crs:'比分',ttg:'总进球',hafu:'半全场'};
+const scoreCodes=['s01s00','s02s00','s02s01','s03s00','s03s01','s03s02','s04s00','s04s01','s04s02','s05s00','s05s01','s05s02','s1sh','s00s00','s01s01','s02s02','s03s03','s1sd','s00s01','s00s02','s01s02','s00s03','s01s03','s02s03','s00s04','s01s04','s02s04','s00s05','s01s05','s02s05','s1sa'];
+const marketCodes={had:['h','d','a'],hhad:['h','d','a'],crs:scoreCodes,ttg:Array.from({length:8},(_,i)=>'s'+i),hafu:['hh','hd','ha','dh','dd','da','ah','ad','aa']};
+let feed=null,selection={},activeMatch=null,resultPlan=null,loading=null,toast;
+function read(key,fallback){try{return JSON.parse(localStorage.getItem(key))||fallback}catch{return fallback}}
+function escapeText(value){return String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]))}
+function say(message){$('status').textContent=message;clearTimeout(toast);toast=setTimeout(()=>$('status').textContent='',5000)}
+function label(market,code){
+ if(market==='had'||market==='hhad')return {h:'胜',d:'平',a:'负'}[code];
+ if(market==='ttg')return code==='s7'?'7+':code.slice(1);
+ if(market==='hafu')return code.split('').map(x=>({h:'胜',d:'平',a:'负'}[x])).join('');
+ if(code==='s1sh')return '胜其它';if(code==='s1sd')return '平其它';if(code==='s1sa')return '负其它';
+ const parts=/s(\d\d)s(\d\d)/.exec(code);return parts?Number(parts[1])+'-'+Number(parts[2]):code;
+}
+function matches(){return (feed?.value?.matchInfoList||[]).flatMap(group=>group.subMatchList).filter(match=>!match.isHide)}
+function kickoff(match){return Date.parse(match.matchDate+'T'+match.matchTime+'+08:00')}
+function pool(match,market){return (match.poolList||[]).filter(row=>row.poolCode.toLowerCase()===market&&row.poolStatus==='Selling')}
+function available(match,market){return Number.isFinite(Number(feed?.fetchedAt))&&Date.now()-Number(feed.fetchedAt)<5*60000&&match.matchStatus==='Selling'&&kickoff(match)>Date.now()&&pool(match,market).some(row=>{
+ const stop=row.poolCloseDate&&row.poolCloseTime?Date.parse(row.poolCloseDate+'T'+row.poolCloseTime+'+08:00'):Infinity;
+ return stop>Date.now()&&(Number(row.bettingAllup)===1||Number(row.bettingSingle)===1);
+})}
+function odds(match,market,code){const value=Number(match[market]?.[code]);return Number.isFinite(value)&&value>=1?value:null}
+function probabilities(match){
+ const values=marketCodes.had.map(code=>odds(match,'had',code));
+ if(values.some(value=>!value))return null;
+ const sum=values.reduce((total,value)=>total+1/value,0);
+ return values.map((value,index)=>({code:marketCodes.had[index],p:(1/value)/sum,sp:value})).sort((a,b)=>b.p-a.p);
+}
+function optionButton(match,market,code){
+ const sp=odds(match,market,code),chosen=selection[match.matchId];
+ return '<button class="odd '+(chosen?.market===market&&chosen.code===code?'chosen':'')+'" data-match="'+match.matchId+'" data-market="'+market+'" data-code="'+code+'" '+(!sp||!available(match,market)?'disabled':'')+'>'+label(market,code)+' <small>'+(sp?sp.toFixed(2):'—')+'</small></button>';
+}
+function persist(){localStorage.setItem(draftKey,JSON.stringify({selection,multiple:$('multiple').value}))}
+function selectedLegs(){return Object.values(selection)}
+function cap(count){return count===1?100000:count<=3?200000:count<=5?500000:1000000}
+function estimate(legs,multiple){return Math.floor(Math.min(2*legs.reduce((product,leg)=>product*leg.sp,1),cap(legs.length))*100)/100*multiple}
+function validate(legs,multiple,checkSelling=true){
+ if(!Number.isSafeInteger(multiple)||multiple<1||!Number.isSafeInteger(multiple*2))return '请填写有效的正整数倍数';
+ if(!legs.length)return '请选择比赛';
+ const limit=legs.some(leg=>['crs','hafu'].includes(leg.market))?4:legs.some(leg=>leg.market==='ttg')?6:8;
+ if(legs.length>limit)return '当前玩法组合最多可串 '+limit+' 场';
+ for(const leg of legs){
+  const match=matches().find(row=>String(row.matchId)===String(leg.matchId));
+  if(checkSelling&&(!match||!available(match,leg.market)))return '有选项已停售或开赛，请重新选择';
+  if(checkSelling&&odds(match,leg.market,leg.code)!==leg.sp)return 'SP已变化，请重新选择该场';
+  if(legs.length===1&&!leg.single)return '该选项未开放单关，请至少选择两场';
+  if(legs.length>1&&!leg.allUp)return '有选项未开放过关';
+ }
+ return '';
+}
+function updateSummary(){
+ const legs=selectedLegs(),multiple=Number($('multiple').value),error=validate(legs,multiple);
+ $('pass').textContent=legs.length?(legs.length===1?'单关':legs.length+'串1'):'未选比赛';
+ $('cost').textContent=legs.length&&Number.isSafeInteger(multiple)&&multiple>0?2*multiple+'元':'0元';
+ $('bonus').textContent=!error?estimate(legs,multiple).toFixed(2)+'元':'—';
+ $('validation').textContent=error||'SP快照税前测算 · 已考虑单注封顶 · 以实际出票为准';
+ $('save').disabled=!!error;
+ persist();
+}
+// 竞彩足球交易时段（北京时间）：周一至周五 11:00-22:00，周六日 11:00-23:00。
+function saleWindow(now=Date.now()){
+ const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Shanghai',weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(now));
+ const get=t=>parts.find(p=>p.type===t)?.value||'';
+ const weekday=get('weekday'),hour=Number(get('hour')),minute=Number(get('minute'));
+ const weekend=['Sat','Sun'].includes(weekday);
+ const openMin=11*60,closeMin=weekend?23*60:22*60,nowMin=hour*60+minute;
+ const minsTo=target=>target-nowMin;
+ if(nowMin<openMin)return{status:'before',label:'今日开售倒计时',minutes:minsTo(openMin)};
+ if(nowMin>=closeMin)return{status:'closed',label:'下一场开售倒计时',minutes:minsTo(24*60+openMin)};
+ return{status:'open',label:'交易时段内',minutes:0};
+}
+let leagueFilter='all';
+function renderLeagueFilter(){
+ const groups={};
+ matches().forEach(m=>{const g=m.leagueAbbName||'其他';groups[g]=(groups[g]||0)+1});
+ const keys=Object.keys(groups);
+ if(keys.length<2){$('leagueFilter').hidden=true;return}
+ $('leagueFilter').hidden=false;
+ $('leagueFilter').innerHTML=['all',...keys].map(k=>'<button data-league="'+escapeText(k)+'" class="'+(leagueFilter===k?'active':'')+'">'+(k==='all'?'全部联赛':escapeText(k))+'</button>').join('');
+}
+function matchBadge(match){
+ const sold=available(match,'had')||available(match,'hhad')||['crs','ttg','hafu'].some(m=>available(match,m));
+ if(sold)return '<span class="badge selling">可投注</span>';
+ if(match.matchStatus==='Selling'&&kickoff(match)>Date.now())return '<span class="badge soon">待开售</span>';
+ if(kickoff(match)<=Date.now())return '<span class="badge finished">已开赛</span>';
+ return '<span class="badge stopped">已停售</span>';
+}
+function renderMatches(){
+ const all=matches().filter(match=>match.businessDate===$('date').value);
+ const list=leagueFilter==='all'?all:all.filter(match=>(match.leagueAbbName||'其他')===leagueFilter);
+ renderLeagueFilter();
+ const groups=new Map();
+ list.forEach(match=>{const g=match.leagueAbbName||'其他';if(!groups.has(g))groups.set(g,[]);groups.get(g).push(match)});
+ let html=[...groups].map(([league,items])=>
+  '<div class="league-head"><span class="dot"></span><span>'+escapeText(league)+'</span><small>'+items.length+' 场</small></div>'+
+  items.map(match=>{
+   const prediction=probabilities(match),best=prediction?.[0],hasSingle=(match.poolList||[]).some(row=>row.poolStatus==='Selling'&&Number(row.bettingSingle)===1),chevronR='<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+   return '<article class="card match-card"><div class="match-head"><span class="meta">'+escapeText(match.matchNumStr)+'</span>'+
+    '<span class="team">'+escapeText(match.homeTeamAbbName)+'</span><span class="time">'+escapeText(match.matchDate.slice(5))+'<br>'+escapeText(match.matchTime.slice(0,5))+'</span><span class="team">'+escapeText(match.awayTeamAbbName)+'</span></div>'+
+    '<div class="match-badge-row">'+matchBadge(match)+(hasSingle?'<span class="badge badge--brand">可单关</span>':'')+'</div>'+
+    ['had','hhad'].map(market=>{const rawLine=market==='had'?'0':String(match.hhad?.goalLine||'—'),numLine=market==='hhad'?Number(match.hhad?.goalLine):0,lineCls=market==='hhad'&&(numLine>0?' is-plus':numLine<0?' is-minus':'')||'';return '<div class="market-row"><span class="line'+lineCls+'">'+escapeText(rawLine)+'</span>'+marketCodes[market].map(code=>optionButton(match,market,code)).join('')+'</div>'}).join('')+
+    '<div class="more"><span class="prediction">'+(best?'SP首选 '+label('had',best.code)+' '+best.sp.toFixed(2):'暂无SP参考')+'</span><button type="button" class="more-btn" data-more="'+match.matchId+'"><span>比分 / 总进球 / 半全场</span>'+chevronR+'</button></div>'+
+    '<details><summary>SP市场概率参考</summary><div class="probabilities">'+(prediction?marketCodes.had.map(code=>'<span>'+label('had',code)+' '+(prediction.find(row=>row.code===code).p*100).toFixed(1)+'%</span>').join(''):'数据不足')+'</div><p>由胜平负 SP 倒数归一化得出，仅反映市场定价，不代表真实概率；未接入战绩、伤停与阵容分析，未经回测校准，请勿据此判断命中。</p><p>SP更新 '+escapeText(match.had?.updateDate||'')+' '+escapeText(match.had?.updateTime||'')+'</p></details></article>';
+  }).join('')).join('');
+ const hasData=list.length>0;
+ $('matches').hidden=!hasData;
+ if(!hasData){
+  $('offlinePanel').hidden=false;
+  const s=saleWindow();
+  $('offlineStatus').textContent=s.status==='before'?'尚未开售（距开售 '+Math.floor(s.minutes/60)+'小时'+(s.minutes%60)+'分）':s.status==='closed'?'今日已停售':'赛单暂缺';
+ }else{
+  $('offlinePanel').hidden=true;
+ }
+ if(!html)$('matches').innerHTML='<div class="empty">该联赛下暂无场次，请切换筛选</div>';
+ else $('matches').innerHTML=html;
+ updateSummary();
+}
+function renderMarkets(){
+ const match=matches().find(row=>String(row.matchId)===activeMatch);
+ if(!match)return;
+ $('marketHeading').textContent=match.homeTeamAbbName+' VS '+match.awayTeamAbbName;
+ $('allMarkets').innerHTML=Object.keys(marketNames).map(market=>'<h3 class="market-title">'+marketNames[market]+(market==='hhad'?'（主队 '+escapeText(match.hhad?.goalLine||'')+'）':'')+'</h3><div class="options '+(market==='crs'?'score':market==='hafu'?'half':['had','hhad'].includes(market)?'three':'')+'">'+marketCodes[market].map(code=>optionButton(match,market,code)).join('')+'</div>').join('');
+}
+function clickMarket(event){
+ const button=event.target.closest('[data-match]');
+ if(!button)return;
+ const match=matches().find(row=>String(row.matchId)===button.dataset.match),market=button.dataset.market,code=button.dataset.code;
+ if(!match||!available(match,market)||!odds(match,market,code))return;
+ if(selection[match.matchId]?.market===market&&selection[match.matchId]?.code===code)delete selection[match.matchId];
+ else{
+  const pools=pool(match,market);
+  selection[match.matchId]={matchId:match.matchId,num:match.matchNumStr,home:match.homeTeamAbbName,away:match.awayTeamAbbName,kickoff:kickoff(match),market,code,label:label(market,code),sp:odds(match,market,code),line:Number(match.hhad?.goalLine||0),single:pools.some(row=>Number(row.bettingSingle)===1),allUp:pools.some(row=>Number(row.bettingAllup)===1)};
+ }
+ renderMatches();if($('marketsDialog').open)renderMarkets();
+}
+$('matches').onclick=event=>{
+ if(event.target.closest('[data-match]'))return clickMarket(event);
+ const more=event.target.closest('[data-more]');if(more){activeMatch=more.dataset.more;renderMarkets();$('marketsDialog').showModal()}
+};
+$('allMarkets').onclick=clickMarket;
+$('leagueFilter').onclick=event=>{const b=event.target.closest('[data-league]');if(!b)return;leagueFilter=b.dataset.league;renderMatches()};
+$('date').onchange=()=>{leagueFilter='all';renderMatches()};
+$('multiple').oninput=updateSummary;
+$('clear').onclick=()=>{selection={};renderMatches()};
+const DIRECT_FEEDS=[
+ 'https://webapi.sporttery.cn/gateway/jc/football/getMatchCalculatorV1.qry?channel=c&isFix=0',
+ 'https://webapi.sporttery.cn/gateway/uniform/football/getMatchCalculatorV1.qry?channel=c&isFix=0'
+];
+async function directFeed(){
+ return Promise.any(DIRECT_FEEDS.map(async url=>{
+  const response=await fetch(url,{signal:AbortSignal.timeout(5000),cache:'no-store',headers:{Accept:'application/json'}});
+  if(!response.ok)throw Error();
+  const raw=await response.json();
+  if(!raw.success||!raw.value)throw Error();
+  const value=raw.value;
+  let officialOffline=false;
+  if(!Array.isArray(value.matchInfoList)){
+   const config=value.vtoolsConfig;
+   if(config&&Number(config.offLineSaleStatus)===1){value.matchInfoList=[];officialOffline=true;}
+   else throw Error();
+  }
+  return {value,source:'中国竞彩网（浏览器直连）',fetchedAt:Date.now(),lastUpdateTime:value.lastUpdateTime,officialOffline};
+ }));
+}
+function renderFeed(data,cached){
+ if(!Array.isArray(data.value?.matchInfoList))throw Error('赛单格式错误');
+ feed=data;
+ const dates=[...new Set(matches().map(match=>match.businessDate))].sort();
+ const previous=$('date').value;
+ $('date').replaceChildren(...(dates.length?dates.map(date=>new Option(date,date)):[new Option('暂无可选日期','')]));
+ $('date').disabled=!dates.length;
+ if(dates.includes(previous))$('date').value=previous;
+ const offline=data.officialOffline||(!matches().length&&saleWindow().status!=='open');
+ $('updated').textContent=offline
+  ? '官方当前停售 · 交易时段 '+(saleWindow().status==='before'?'11:00 起':'见下方说明')+' · '+new Date(data.fetchedAt||Date.now()).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit'})
+  : (cached?'缓存 · ':'')+(data.source||'中国竞彩网')+' · '+(data.value.lastUpdateTime||new Date(data.fetchedAt||Date.now()).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}))+' · '+matches().length+'场'+(Date.now()-Number(data.fetchedAt||0)>=5*60000?' · 数据已过期，暂不能选注':'');
+ renderMatches();
+}
+async function refresh(force=false){
+ if(loading)return loading;
+ loading=(async()=>{
+  $('refresh').disabled=true;
+  const cached=read(feedKey,null);
+  if(cached&&!feed)try{renderFeed(cached,true)}catch{}
+  if(!force&&cached&&Date.now()-cached.fetchedAt<60000)return;
+  try{
+   let data;
+   const serverFeed=async()=>{const r=await fetch('./football-feed',{signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error();return r.json()};
+   if(window.PocketBridge){try{data=await serverFeed()}catch{data=await directFeed()}}
+   else{try{data=await directFeed()}catch{data=await serverFeed()}}
+   if(!data.fetchedAt)data.fetchedAt=Date.now();
+   renderFeed(data,false);localStorage.setItem(feedKey,JSON.stringify(data));
+  }catch{
+   if(!feed){$('offlinePanel').hidden=false;$('offlineStatus').textContent='赛单暂未取得，请点击刷新重试'}
+   say('暂未取得新赛单，请稍后刷新重试')
+  }
+ })().finally(()=>{loading=null;$('refresh').disabled=false});
+ return loading;
+}
+$('refresh').onclick=()=>refresh(true);
+$('save').onclick=async()=>{
+ const legs=selectedLegs(),multiple=Number($('multiple').value),error=validate(legs,multiple);
+ if(error)return say(error);
+ $('save').disabled=true;try{await FootballCloud.migrate();const saved=await FootballCloud.save({legs:structuredClone(legs),multiple,expectedPrices:legs});selection={};persist();location.href='./football-plan.html?id='+saved.plan.id}catch(e){say(e.message)}finally{updateSummary()}
+};
+document.addEventListener('click',event=>{const id=event.target.closest('[data-close]')?.dataset.close;if(id)$(id).close()});
+const draft=read(draftKey,{selection:{},multiple:1});selection=draft.selection||{};$('multiple').value=draft.multiple||1;
+if(new URLSearchParams(location.search).get('saved')==='1')location.replace('./?view=records&type=football');
+refresh();setInterval(()=>{if(!document.hidden)refresh()},60000);
+// 停售状态下更新倒计时；开售瞬间自动重新查询赛单。
+let wasOpen=saleWindow().status==='open';
+setInterval(()=>{
+ const s=saleWindow(),isOpen=s.status==='open';
+ if(isOpen&&!wasOpen){wasOpen=true;refresh(true);return}
+ wasOpen=isOpen;
+ if(document.hidden||matches().length||isOpen)return;
+ $('offlineStatus').textContent=s.status==='before'
+  ?'尚未开售（距开售 '+Math.floor(s.minutes/60)+'小时'+(s.minutes%60)+'分）'
+  :'今日已停售（距明日开售 '+Math.floor(s.minutes/60)+'小时'+(s.minutes%60)+'分）';
+},30000);
+</script>
+</html>
