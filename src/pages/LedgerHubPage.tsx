@@ -1,34 +1,45 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  BarChart3,
   CheckCircle2,
   CheckSquare,
   Cloud,
   Copy,
   Download,
   Edit3,
-  Image as ImageIcon,
+  MoreHorizontal,
   RefreshCw,
+  Share2,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
+import { TicketBallsView } from "@/components/RecommendationPanel";
 import {
-  formatFootballTicketText,
   JC_MARKET_NAMES,
   settleFootballPlan,
 } from "@/domain/footballSettlement";
 import {
   computeHappy8MonthlyTrend,
-  formatHappy8ShareText,
-  renderHappy8SharePng,
   settleHappy8Plan,
 } from "@/domain/happy8Prizes";
 import {
+  buildFootballSharePayload,
+  buildHappy8SharePayload,
+  buildRecommendationSharePayload,
+  copyShareText,
+  getShareEnvironment,
+  saveShareImage,
+  shareToWeChatOrSystem,
+  type ShareCardPayload,
+} from "@/lib/shareCard";
+import {
   cloudSyncAll,
+  deleteRecommendations,
   jcConfirmTicket,
   jcDeletePlan,
   jcGetLedger,
@@ -40,319 +51,144 @@ import {
   kl8SaveBet,
   kl8SaveManualDraw,
   kl8SyncDraws,
+  listRecommendations,
+  listReviews,
+  reviewPending,
+  syncDraws,
   type JcPlanDto,
   type Kl8BetDto,
+  type RecommendationDto,
+  type ReviewDto,
 } from "@/lib/ipc";
+import { toneLabel } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import { BacktestsPage } from "@/pages/BacktestsPage";
-import { HistoryPage } from "@/pages/HistoryPage";
 
-type LedgerTab = "pocket" | "ssq_history" | "backtests";
-type SourceFilter = "all" | "happy8" | "football";
+type SourceFilter = "all" | "happy8" | "football" | "ssq" | "dlt";
 type StatusFilter = "all" | "won" | "lost" | "pending";
 
-export function LedgerHubPage(): JSX.Element {
-  const [tab, setTab] = useState<LedgerTab>("pocket");
+type UnifiedLedgerRow =
+  | {
+      kind: "happy8";
+      id: string;
+      time: number;
+      state: "pending" | "won" | "lost";
+      label: string;
+      bet: Kl8BetDto;
+      kl8Settlement: ReturnType<typeof settleHappy8Plan>;
+    }
+  | {
+      kind: "football";
+      id: string;
+      time: number;
+      state: "pending" | "won" | "lost";
+      label: string;
+      plan: JcPlanDto;
+      jcSettlement: ReturnType<typeof settleFootballPlan>;
+    }
+  | {
+      kind: "ssq" | "dlt";
+      id: string;
+      recId: number;
+      time: number;
+      state: "pending" | "won" | "lost";
+      label: string;
+      rec: RecommendationDto;
+      review: ReviewDto | null;
+    };
 
+function isRecommendationWon(
+  lotteryType: string,
+  review: ReviewDto,
+): boolean {
+  if (lotteryType === "ssq") {
+    return review.secondary_hits >= 1 || review.primary_hits >= 4;
+  }
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-card p-1 shadow-sm">
-        {(
-          [
-            ["pocket", "快乐8与竞彩账本"],
-            ["ssq_history", "双色/大乐复盘"],
-            ["backtests", "多彩种回测"],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setTab(key)}
-            className={cn(
-              "min-h-[38px] rounded-lg px-2 py-1.5 text-xs font-semibold transition sm:text-sm",
-              tab === key
-                ? "bg-primary text-primary-foreground shadow-sm"
-                : "text-muted-foreground hover:bg-secondary",
-            )}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {tab === "pocket" && <PocketUnifiedLedger />}
-      {tab === "ssq_history" && <HistoryPage />}
-      {tab === "backtests" && <BacktestsPage />}
-    </div>
+    review.secondary_hits >= 2 ||
+    (review.primary_hits >= 2 && review.secondary_hits >= 1) ||
+    review.primary_hits >= 3
   );
 }
 
-function PocketUnifiedLedger(): JSX.Element {
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
+export function LedgerHubPage(): JSX.Element {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const isStatsView = searchParams.get("view") === "stats";
+  const openKey = searchParams.get("open");
+  const autoShare = searchParams.get("share") === "1";
 
-  const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [selectedKl8Bet, setSelectedKl8Bet] = useState<Kl8BetDto | null>(null);
-  const [selectedJcPlan, setSelectedJcPlan] = useState<JcPlanDto | null>(null);
-  const [sharePreview, setSharePreview] = useState<{
-    dataUrl: string;
-    fileName: string;
-  } | null>(null);
-  const [manualKl8Open, setManualKl8Open] = useState(false);
-  const [manualKl8Form, setManualKl8Form] = useState({
-    issue: "",
-    numbersText: "",
-    topPrize: "",
-  });
-  const [batchEditing, setBatchEditing] = useState(false);
-  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
-  const [swipedKey, setSwipedKey] = useState<string | null>(null);
-  const [pendingDeleteKeys, setPendingDeleteKeys] = useState<string[] | null>(null);
-  const swipeStartRef = useRef<{ key: string; x: number; y: number } | null>(null);
-  const backupFileRef = useRef<HTMLInputElement | null>(null);
-  const [toast, setToast] = useState("");
-
-  const say = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast((prev) => (prev === msg ? "" : prev)), 4500);
+  const switchView = (stats: boolean) => {
+    setSearchParams(stats ? { view: "stats" } : {}, { replace: true });
   };
 
+  const clearOpenParams = useCallback(() => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("open");
+    next.delete("share");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  if (isStatsView) {
+    return <StatsAndBacktestsView onBack={() => switchView(false)} />;
+  }
+
+  return (
+    <UnifiedLedgerView
+      onOpenStats={() => switchView(true)}
+      openKey={openKey}
+      autoShare={autoShare}
+      onConsumeOpen={clearOpenParams}
+    />
+  );
+}
+
+function StatsAndBacktestsView({ onBack }: { onBack: () => void }): JSX.Element {
   const kl8Query = useQuery({
     queryKey: ["kl8", "ledger"],
     queryFn: kl8GetLedger,
+    retry: 0,
   });
 
-  const jcQuery = useQuery({
-    queryKey: ["jc", "ledger"],
-    queryFn: jcGetLedger,
-  });
-
-  const kl8Draws = kl8Query.data?.draws ?? {};
-  const jcResults = jcQuery.data?.results ?? {};
-  const cloudConnected = Boolean(
-    kl8Query.data?.cloud_connected || jcQuery.data?.cloud_connected,
-  );
-
-  const syncOfficialMutation = useMutation({
-    mutationFn: async () => {
-      const dates = [
-        ...new Set(
-          (jcQuery.data?.plans ?? []).flatMap((p) =>
-            p.legs.map(
-              (l) =>
-                l.matchDate ||
-                new Intl.DateTimeFormat("en-CA", {
-                  timeZone: "Asia/Shanghai",
-                }).format(new Date(l.kickoff)),
-            ),
-          ),
-        ),
-      ];
-      await Promise.allSettled([kl8SyncDraws(120), jcSyncResults(dates)]);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["kl8"] }),
-        queryClient.invalidateQueries({ queryKey: ["jc"] }),
-      ]);
-    },
-    onSuccess: () => say("已同步最新官方开奖与竞彩赛果"),
-    onError: (err) => say(String(err)),
-  });
-
-  const cloudSyncMutation = useMutation({
-    mutationFn: cloudSyncAll,
-    onSuccess: (res) => {
-      queryClient.invalidateQueries({ queryKey: ["kl8"] });
-      queryClient.invalidateQueries({ queryKey: ["jc"] });
-      say(res.message);
-    },
-    onError: (err) => say(String(err)),
-  });
-
-  const unifiedRows = useMemo(() => {
-    const kl8Items = (kl8Query.data?.bets ?? []).map((bet) => {
-      const settlement = settleHappy8Plan(
-        bet.rows,
-        bet.issue ? kl8Draws[bet.issue] : null,
-        bet.issue,
-      );
-      return {
-        kind: "happy8" as const,
-        id: bet.id,
-        time: bet.time,
-        state: settlement.state,
-        label: settlement.label,
-        bet,
-        kl8Settlement: settlement,
-      };
-    });
-
-    const jcItems = (jcQuery.data?.plans ?? []).map((plan) => {
-      const settlement = settleFootballPlan(plan, jcResults);
-      const normState: "pending" | "won" | "lost" =
-        settlement.state === "review" ? "pending" : settlement.state;
-      return {
-        kind: "football" as const,
-        id: plan.id,
-        time: plan.time,
-        state: normState,
-        label: settlement.label,
-        plan,
-        jcSettlement: settlement,
-      };
-    });
-
-    return [...kl8Items, ...jcItems]
-      .sort((a, b) => b.time - a.time)
-      .filter((item) => {
-        if (sourceFilter !== "all" && item.kind !== sourceFilter) return false;
-        if (statusFilter !== "all" && item.state !== statusFilter) return false;
-        return true;
-      });
-  }, [kl8Query.data?.bets, jcQuery.data?.plans, kl8Draws, jcResults, sourceFilter, statusFilter]);
-
-  const stats = useMemo(() => {
-    let kl8Spent = 0;
-    let kl8Returned = 0;
-    let kl8Pending = 0;
-    for (const bet of kl8Query.data?.bets ?? []) {
-      kl8Spent += bet.rows.length * 2;
-      const s = settleHappy8Plan(
-        bet.rows,
-        bet.issue ? kl8Draws[bet.issue] : null,
-        bet.issue,
-      );
-      kl8Returned += s.total;
-      if (s.state === "pending") kl8Pending++;
-    }
-    const plans = jcQuery.data?.plans ?? [];
-    const jcWon = plans.filter((p) => settleFootballPlan(p, jcResults).state === "won").length;
-    return { kl8Spent, kl8Returned, kl8Pending, jcTotal: plans.length, jcWon };
-  }, [kl8Query.data?.bets, kl8Draws, jcQuery.data?.plans, jcResults]);
-
+  const kl8Bets = useMemo(() => kl8Query.data?.bets ?? [], [kl8Query.data?.bets]);
+  const kl8Draws = useMemo(() => kl8Query.data?.draws ?? {}, [kl8Query.data?.draws]);
   const trendBuckets = useMemo(
-    () => computeHappy8MonthlyTrend(kl8Query.data?.bets ?? [], kl8Draws, 6),
-    [kl8Query.data?.bets, kl8Draws],
+    () => computeHappy8MonthlyTrend(kl8Bets, kl8Draws, 6),
+    [kl8Bets, kl8Draws],
   );
-  const maxTrendVal = Math.max(10, ...trendBuckets.flatMap((b) => [b.spent, b.returned]));
-
-  const manualKl8Mutation = useMutation({
-    mutationFn: async () => {
-      const nums = manualKl8Form.numbersText
-        .split(/[\s,，、]+/)
-        .map((s) => Number(s.trim()))
-        .filter((n) => Number.isInteger(n) && n >= 1 && n <= 80);
-      const top = manualKl8Form.topPrize.trim()
-        ? Number(manualKl8Form.topPrize.trim())
-        : null;
-      return kl8SaveManualDraw({
-        issue: manualKl8Form.issue.trim(),
-        numbers: nums,
-        top,
-      });
-    },
-    onSuccess: (d) => {
-      setManualKl8Open(false);
-      queryClient.invalidateQueries({ queryKey: ["kl8"] });
-      say(`已录入第 ${d.issue} 期开奖号码并重算奖金`);
-    },
-    onError: (err) => say(String(err)),
-  });
+  const maxTrendVal = Math.max(
+    10,
+    ...trendBuckets.flatMap((b) => [b.spent, b.returned]),
+  );
 
   return (
     <div className="space-y-4">
-      {/* 统计总览横幅 */}
-      <section className="rounded-xl bg-gradient-to-br from-[#2b436c] to-[#4c52c8] p-4 text-white shadow-md">
-        <div className="grid grid-cols-3 gap-2">
-          <div className="rounded-lg bg-white/15 p-2.5">
-            <strong className="block font-mono text-lg font-bold">{stats.kl8Spent}</strong>
-            <small className="text-[11px] text-white/80">快乐8投入(元)</small>
-          </div>
-          <div className="rounded-lg bg-white/15 p-2.5">
-            <strong className="block font-mono text-lg font-bold text-amber-200">
-              {stats.kl8Returned}
-            </strong>
-            <small className="text-[11px] text-white/80">快乐8奖金(元)</small>
-          </div>
-          <div className="rounded-lg bg-white/15 p-2.5">
-            <strong className="block font-mono text-lg font-bold">{stats.kl8Pending}</strong>
-            <small className="text-[11px] text-white/80">待开奖(笔)</small>
-          </div>
-        </div>
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/20 pt-2 text-xs text-white/85">
-          <span>
-            竞彩足球方案 {stats.jcTotal} 个 · 已全中 {stats.jcWon} 个
-          </span>
-          <span>
-            {kl8Query.data?.last_sync_at
-              ? `上次云同步 ${kl8Query.data.last_sync_at.slice(5, 16)}`
-              : cloudConnected
-                ? "云端已连接"
-                : "本地模式"}
-          </span>
-        </div>
-      </section>
-
-      {/* 快捷操作栏 */}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex items-center justify-between">
         <button
           type="button"
-          onClick={() => syncOfficialMutation.mutate()}
-          disabled={syncOfficialMutation.isPending}
-          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs font-semibold"
+          onClick={onBack}
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-semibold hover:bg-secondary"
         >
-          <RefreshCw
-            className={cn("h-3.5 w-3.5", syncOfficialMutation.isPending && "animate-spin")}
-            aria-hidden
-          />
-          核对官方开奖/赛果
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
+          返回账本流水
         </button>
-
-        {cloudConnected ? (
-          <button
-            type="button"
-            onClick={() => cloudSyncMutation.mutate()}
-            disabled={cloudSyncMutation.isPending}
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground"
-          >
-            <Cloud className="h-3.5 w-3.5" aria-hidden />
-            {cloudSyncMutation.isPending ? "同步中…" : "云端D1双向同步"}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => navigate("/settings")}
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-primary/40 bg-primary/8 px-3 py-2 text-xs font-semibold text-primary"
-          >
-            <Cloud className="h-3.5 w-3.5" aria-hidden />
-            绑定云端账本互通
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => setManualKl8Open(true)}
-          className="inline-flex items-center justify-center gap-1 rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium"
-        >
-          <Edit3 className="h-3.5 w-3.5" aria-hidden />
-          录快乐8开奖
-        </button>
+        <span className="text-xs font-semibold text-muted-foreground">
+          统计趋势与历史回测
+        </span>
       </div>
 
-      {/* 近6个月收支趋势柱状图 */}
-      {trendBuckets.some((b) => b.spent > 0) && sourceFilter !== "football" && (
-        <section className="rounded-xl border border-border bg-card p-3.5 shadow-sm">
-          <div className="mb-2 flex items-center justify-between text-xs">
-            <strong className="font-semibold">近 6 个月快乐8收支趋势</strong>
-            <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
-              <span className="inline-flex items-center gap-1">
-                <i className="inline-block h-2 w-2 rounded-sm bg-primary" /> 投入
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <i className="inline-block h-2 w-2 rounded-sm bg-emerald-600" /> 奖金
-              </span>
-            </div>
+      <section className="rounded-xl border border-border bg-card p-4 shadow-sm">
+        <div className="mb-2 flex items-center justify-between text-xs">
+          <strong className="font-semibold">近 6 个月快乐8收支趋势</strong>
+          <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+            <span className="inline-flex items-center gap-1">
+              <i className="inline-block h-2 w-2 rounded-sm bg-primary" /> 投入
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <i className="inline-block h-2 w-2 rounded-sm bg-emerald-600" /> 奖金
+            </span>
           </div>
+        </div>
+        {trendBuckets.some((b) => b.spent > 0) ? (
           <svg
             viewBox="0 0 540 120"
             className="w-full"
@@ -363,9 +199,12 @@ function PocketUnifiedLedger(): JSX.Element {
               const step = 540 / trendBuckets.length;
               const cx = i * step + step / 2;
               const baseY = 92;
-              const sh = b.spent > 0 ? Math.max(4, Math.round((b.spent / maxTrendVal) * 70)) : 0;
+              const sh =
+                b.spent > 0 ? Math.max(4, Math.round((b.spent / maxTrendVal) * 70)) : 0;
               const rh =
-                b.returned > 0 ? Math.max(4, Math.round((b.returned / maxTrendVal) * 70)) : 0;
+                b.returned > 0
+                  ? Math.max(4, Math.round((b.returned / maxTrendVal) * 70))
+                  : 0;
               return (
                 <g key={b.ym}>
                   <line
@@ -410,18 +249,398 @@ function PocketUnifiedLedger(): JSX.Element {
               );
             })}
           </svg>
-        </section>
-      )}
+        ) : (
+          <p className="py-4 text-center text-xs text-muted-foreground">
+            近 6 个月暂无快乐8投入数据，保存方案后将自动统计。
+          </p>
+        )}
+      </section>
 
-      {/* 筛选标签与批量编辑开关 */}
+      <BacktestsPage embedded />
+    </div>
+  );
+}
+
+function UnifiedLedgerView({
+  onOpenStats,
+  openKey,
+  autoShare,
+  onConsumeOpen,
+}: {
+  onOpenStats: () => void;
+  openKey: string | null;
+  autoShare: boolean;
+  onConsumeOpen: () => void;
+}): JSX.Element {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [selectedKl8Bet, setSelectedKl8Bet] = useState<Kl8BetDto | null>(null);
+  const [selectedJcPlan, setSelectedJcPlan] = useState<JcPlanDto | null>(null);
+  const [selectedRecItem, setSelectedRecItem] = useState<{
+    rec: RecommendationDto;
+    review: ReviewDto | null;
+  } | null>(null);
+  const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(null);
+  const [shareNotice, setShareNotice] = useState("");
+  const [shareBusy, setShareBusy] = useState(false);
+  const [manualKl8Open, setManualKl8Open] = useState(false);
+  const [manualKl8Form, setManualKl8Form] = useState({
+    issue: "",
+    numbersText: "",
+    topPrize: "",
+  });
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [batchEditing, setBatchEditing] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [swipedKey, setSwipedKey] = useState<string | null>(null);
+  const [pendingDeleteKeys, setPendingDeleteKeys] = useState<string[] | null>(null);
+  const swipeStartRef = useRef<{ key: string; x: number; y: number } | null>(null);
+  const backupFileRef = useRef<HTMLInputElement | null>(null);
+  const [toast, setToast] = useState("");
+
+  const say = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast((prev) => (prev === msg ? "" : prev)), 4500);
+  };
+
+  const kl8Query = useQuery({
+    queryKey: ["kl8", "ledger"],
+    queryFn: kl8GetLedger,
+    retry: 0,
+  });
+
+  const jcQuery = useQuery({
+    queryKey: ["jc", "ledger"],
+    queryFn: jcGetLedger,
+    retry: 0,
+  });
+
+  const recsQuery = useQuery({
+    queryKey: ["recommendations"],
+    queryFn: () => listRecommendations(100),
+    retry: 0,
+  });
+
+  const reviewsQuery = useQuery({
+    queryKey: ["reviews"],
+    queryFn: () => listReviews(200),
+    retry: 0,
+  });
+
+  const kl8Bets = useMemo(() => kl8Query.data?.bets ?? [], [kl8Query.data?.bets]);
+  const kl8Draws = useMemo(() => kl8Query.data?.draws ?? {}, [kl8Query.data?.draws]);
+  const jcPlans = useMemo(() => jcQuery.data?.plans ?? [], [jcQuery.data?.plans]);
+  const jcResults = useMemo(() => jcQuery.data?.results ?? {}, [jcQuery.data?.results]);
+  const recs = useMemo(() => recsQuery.data ?? [], [recsQuery.data]);
+  const reviewMap = useMemo(() => {
+    const map = new Map<number, ReviewDto>();
+    for (const r of reviewsQuery.data ?? []) {
+      map.set(r.recommendation_id, r);
+    }
+    return map;
+  }, [reviewsQuery.data]);
+
+  const cloudConnected = Boolean(
+    kl8Query.data?.cloud_connected || jcQuery.data?.cloud_connected,
+  );
+
+  const syncOfficialMutation = useMutation({
+    mutationFn: async () => {
+      const dates = [
+        ...new Set(
+          jcPlans.flatMap((p) =>
+            p.legs.map(
+              (l) =>
+                l.matchDate ||
+                new Intl.DateTimeFormat("en-CA", {
+                  timeZone: "Asia/Shanghai",
+                }).format(new Date(l.kickoff)),
+            ),
+          ),
+        ),
+      ];
+      await Promise.allSettled([
+        kl8SyncDraws(120),
+        jcSyncResults(dates),
+        syncDraws(120).then(() => reviewPending()),
+      ]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["kl8"] }),
+        queryClient.invalidateQueries({ queryKey: ["jc"] }),
+        queryClient.invalidateQueries({ queryKey: ["recommendations"] }),
+        queryClient.invalidateQueries({ queryKey: ["reviews"] }),
+      ]);
+    },
+    onSuccess: () => say("已同步开奖结果并完成自动核对"),
+    onError: (err) => say(String(err)),
+  });
+
+  const cloudSyncMutation = useMutation({
+    mutationFn: cloudSyncAll,
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["kl8"] });
+      queryClient.invalidateQueries({ queryKey: ["jc"] });
+      say(res.message);
+    },
+    onError: (err) => say(String(err)),
+  });
+
+  const unifiedRows = useMemo<UnifiedLedgerRow[]>(() => {
+    const kl8Items: UnifiedLedgerRow[] = kl8Bets.map((bet) => {
+      const settlement = settleHappy8Plan(
+        bet.rows,
+        bet.issue ? kl8Draws[bet.issue] : null,
+        bet.issue,
+      );
+      return {
+        kind: "happy8",
+        id: bet.id,
+        time: bet.time,
+        state: settlement.state,
+        label: settlement.label,
+        bet,
+        kl8Settlement: settlement,
+      };
+    });
+
+    const jcItems: UnifiedLedgerRow[] = jcPlans.map((plan) => {
+      const settlement = settleFootballPlan(plan, jcResults);
+      const normState: "pending" | "won" | "lost" =
+        settlement.state === "review" ? "pending" : settlement.state;
+      return {
+        kind: "football",
+        id: plan.id,
+        time: plan.time,
+        state: normState,
+        label: settlement.label,
+        plan,
+        jcSettlement: settlement,
+      };
+    });
+
+    const recItems: UnifiedLedgerRow[] = recs.map((rec) => {
+      const review = reviewMap.get(rec.id) ?? null;
+      const time = Date.parse(rec.created_at) || 0;
+      if (!review) {
+        return {
+          kind: rec.lottery_type,
+          id: String(rec.id),
+          recId: rec.id,
+          time,
+          state: "pending",
+          label: "待复盘",
+          rec,
+          review: null,
+        };
+      }
+      const won = isRecommendationWon(rec.lottery_type, review);
+      const pName = rec.lottery_type === "ssq" ? "红" : "前";
+      const sName = rec.lottery_type === "ssq" ? "蓝" : "后";
+      return {
+        kind: rec.lottery_type,
+        id: String(rec.id),
+        recId: rec.id,
+        time,
+        state: won ? "won" : "lost",
+        label: `${pName}${review.primary_hits} ${sName}${review.secondary_hits}`,
+        rec,
+        review,
+      };
+    });
+
+    return [...kl8Items, ...jcItems, ...recItems]
+      .sort((a, b) => b.time - a.time)
+      .filter((item) => {
+        if (sourceFilter !== "all" && item.kind !== sourceFilter) return false;
+        if (statusFilter !== "all" && item.state !== statusFilter) return false;
+        return true;
+      });
+  }, [kl8Bets, jcPlans, recs, kl8Draws, jcResults, reviewMap, sourceFilter, statusFilter]);
+
+  const stats = useMemo(() => {
+    let totalSpent = 0;
+    let kl8Returned = 0;
+    let pendingCount = 0;
+
+    for (const bet of kl8Bets) {
+      totalSpent += bet.rows.length * 2;
+      const s = settleHappy8Plan(
+        bet.rows,
+        bet.issue ? kl8Draws[bet.issue] : null,
+        bet.issue,
+      );
+      kl8Returned += s.total;
+      if (s.state === "pending") pendingCount++;
+    }
+
+    for (const plan of jcPlans) {
+      const s = settleFootballPlan(plan, jcResults);
+      totalSpent += s.cost;
+      if (s.state === "pending" || s.state === "review") pendingCount++;
+    }
+
+    for (const rec of recs) {
+      totalSpent += rec.stake_amount;
+      if (!reviewMap.has(rec.id)) pendingCount++;
+    }
+
+    return {
+      totalSpent,
+      kl8Returned,
+      pendingCount,
+      kl8Count: kl8Bets.length,
+      jcTotal: jcPlans.length,
+      recsCount: recs.length,
+    };
+  }, [kl8Bets, kl8Draws, jcPlans, jcResults, recs, reviewMap]);
+
+  const manualKl8Mutation = useMutation({
+    mutationFn: async () => {
+      const nums = manualKl8Form.numbersText
+        .split(/[\s,，、]+/)
+        .map((s) => Number(s.trim()))
+        .filter((n) => Number.isInteger(n) && n >= 1 && n <= 80);
+      const top = manualKl8Form.topPrize.trim()
+        ? Number(manualKl8Form.topPrize.trim())
+        : null;
+      return kl8SaveManualDraw({
+        issue: manualKl8Form.issue.trim(),
+        numbers: nums,
+        top,
+      });
+    },
+    onSuccess: (d) => {
+      setManualKl8Open(false);
+      queryClient.invalidateQueries({ queryKey: ["kl8"] });
+      say(`已录入第 ${d.issue} 期开奖号码并重算奖金`);
+    },
+    onError: (err) => say(String(err)),
+  });
+
+  const rowKeyOf = useCallback(
+    (row: UnifiedLedgerRow) =>
+      row.kind === "ssq" || row.kind === "dlt"
+        ? `rec:${row.recId}`
+        : `${row.kind}:${row.id}`,
+    [],
+  );
+
+  const openRowShare = useCallback(async (row: UnifiedLedgerRow) => {
+    try {
+      setShareNotice("");
+      let payload: ShareCardPayload;
+      if (row.kind === "happy8") {
+        payload = await buildHappy8SharePayload(row.bet, row.kl8Settlement);
+      } else if (row.kind === "football") {
+        payload = await buildFootballSharePayload(row.plan, row.jcSettlement);
+      } else {
+        payload = await buildRecommendationSharePayload(row.rec, row.review);
+      }
+      setSharePayload(payload);
+    } catch (err) {
+      say((err as Error).message);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!openKey) return;
+    const matched = unifiedRows.find((r) => rowKeyOf(r) === openKey);
+    if (!matched) return;
+    onConsumeOpen();
+    if (autoShare) {
+      void openRowShare(matched);
+    } else if (matched.kind === "happy8") {
+      setSelectedKl8Bet(matched.bet);
+    } else if (matched.kind === "football") {
+      setSelectedJcPlan(matched.plan);
+    } else {
+      setSelectedRecItem({ rec: matched.rec, review: matched.review });
+    }
+  }, [openKey, autoShare, unifiedRows, rowKeyOf, openRowShare, onConsumeOpen]);
+
+  return (
+    <div className="space-y-3.5">
+      {/* 4彩种统一统计横幅 */}
+      <section className="rounded-xl bg-gradient-to-br from-[#2b436c] to-[#4c52c8] p-4 text-white shadow-md">
+        <div className="grid grid-cols-3 gap-2">
+          <div className="rounded-lg bg-white/15 p-2.5">
+            <strong className="block font-mono text-lg font-bold">{stats.totalSpent}</strong>
+            <small className="text-[11px] text-white/80">总投入(元)</small>
+          </div>
+          <div className="rounded-lg bg-white/15 p-2.5">
+            <strong className="block font-mono text-lg font-bold text-amber-200">
+              {stats.kl8Returned}
+            </strong>
+            <small className="text-[11px] text-white/80">快乐8奖金(元)</small>
+          </div>
+          <div className="rounded-lg bg-white/15 p-2.5">
+            <strong className="block font-mono text-lg font-bold">{stats.pendingCount}</strong>
+            <small className="text-[11px] text-white/80">待开奖(笔)</small>
+          </div>
+        </div>
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/20 pt-2 text-[11px] text-white/85">
+          <span>
+            快乐8 {stats.kl8Count} · 竞彩 {stats.jcTotal} · 双色/大乐 {stats.recsCount}
+          </span>
+          <span>
+            {kl8Query.data?.last_sync_at
+              ? `云同步 ${kl8Query.data.last_sync_at.slice(5, 16)}`
+              : cloudConnected
+                ? "云端已连接"
+                : "本地模式"}
+          </span>
+        </div>
+      </section>
+
+      {/* 精简顶操作条：核对开奖 + 统计回测 + 更多管理 */}
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => syncOfficialMutation.mutate()}
+          disabled={syncOfficialMutation.isPending}
+          className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-sm disabled:opacity-60"
+        >
+          <RefreshCw
+            className={cn("h-3.5 w-3.5", syncOfficialMutation.isPending && "animate-spin")}
+            aria-hidden
+          />
+          {syncOfficialMutation.isPending ? "核对中…" : "核对开奖与赛果"}
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenStats}
+          className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-border bg-card px-3 text-xs font-semibold"
+        >
+          <BarChart3 className="h-3.5 w-3.5 text-primary" aria-hidden />
+          统计与回测
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMoreMenuOpen(true)}
+          aria-label="更多账本管理"
+          className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-border bg-card px-3 text-xs font-semibold"
+        >
+          <MoreHorizontal className="h-4 w-4" aria-hidden />
+          更多
+        </button>
+      </div>
+
+      {/* 筛选标签 */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex gap-1.5 overflow-x-auto">
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
             {(
               [
-                ["all", "全部彩种"],
+                ["all", "全部"],
                 ["happy8", "快乐8"],
-                ["football", "竞彩足球"],
+                ["football", "竞彩"],
+                ["ssq", "双色球"],
+                ["dlt", "大乐透"],
               ] as const
             ).map(([k, label]) => (
               <button
@@ -433,7 +652,7 @@ function PocketUnifiedLedger(): JSX.Element {
                   setSwipedKey(null);
                 }}
                 className={cn(
-                  "min-h-[34px] shrink-0 rounded-full border px-3 text-xs font-medium",
+                  "min-h-[32px] shrink-0 rounded-full border px-3 text-xs font-medium",
                   sourceFilter === k
                     ? "border-primary bg-primary/12 font-semibold text-primary"
                     : "border-border bg-card text-muted-foreground",
@@ -444,27 +663,21 @@ function PocketUnifiedLedger(): JSX.Element {
             ))}
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setBatchEditing((prev) => !prev);
-              setSelectedKeys([]);
-              setSwipedKey(null);
-            }}
-            disabled={unifiedRows.length === 0 && !batchEditing}
-            className={cn(
-              "inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-semibold transition disabled:opacity-45",
-              batchEditing
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-card text-foreground",
-            )}
-          >
-            <CheckSquare className="h-3.5 w-3.5" aria-hidden />
-            {batchEditing ? "完成编辑" : "批量删除"}
-          </button>
+          {batchEditing && (
+            <button
+              type="button"
+              onClick={() => {
+                setBatchEditing(false);
+                setSelectedKeys([]);
+              }}
+              className="min-h-[32px] shrink-0 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground"
+            >
+              完成
+            </button>
+          )}
         </div>
 
-        <div className="flex gap-1.5 overflow-x-auto">
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
           {(
             [
               ["all", "全部状态"],
@@ -482,7 +695,7 @@ function PocketUnifiedLedger(): JSX.Element {
                 setSwipedKey(null);
               }}
               className={cn(
-                "min-h-[32px] shrink-0 rounded-full border px-3 text-xs",
+                "min-h-[30px] shrink-0 rounded-full border px-2.5 text-[11px]",
                 statusFilter === k
                   ? "border-foreground bg-foreground text-background"
                   : "border-border bg-card text-muted-foreground",
@@ -494,14 +707,7 @@ function PocketUnifiedLedger(): JSX.Element {
         </div>
       </div>
 
-      {!batchEditing && unifiedRows.length > 0 && (
-        <p className="flex items-center gap-1.5 px-0.5 text-[11px] text-muted-foreground">
-          <ArrowLeft className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
-          <span>左滑单条记录或点右侧垃圾桶可直接删除；点右上角「批量删除」可多选全选删除</span>
-        </p>
-      )}
-
-      {/* 统一账本记录列表 */}
+      {/* 四彩种统一时间轴列表 */}
       {unifiedRows.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border bg-card p-8 text-center text-xs text-muted-foreground">
           当前筛选下暂无保存记录
@@ -509,13 +715,15 @@ function PocketUnifiedLedger(): JSX.Element {
       ) : (
         <div className={cn("space-y-2.5", batchEditing && "pb-20")}>
           {unifiedRows.map((row) => {
-            const rowKey = `${row.kind}:${row.id}`;
+            const rowKey = rowKeyOf(row);
             const isSwiped = !batchEditing && swipedKey === rowKey;
             const isChecked = selectedKeys.includes(rowKey);
-            const dateStr = new Date(row.time).toLocaleDateString("zh-CN", {
-              month: "2-digit",
-              day: "2-digit",
-            });
+            const dateStr = row.time
+              ? new Date(row.time).toLocaleDateString("zh-CN", {
+                  month: "2-digit",
+                  day: "2-digit",
+                })
+              : "--/--";
 
             const toggleRowCheck = () => {
               setSelectedKeys((prev) =>
@@ -589,8 +797,10 @@ function PocketUnifiedLedger(): JSX.Element {
                       }
                       if (row.kind === "happy8") {
                         setSelectedKl8Bet(row.bet);
-                      } else {
+                      } else if (row.kind === "football") {
                         setSelectedJcPlan(row.plan);
+                      } else {
+                        setSelectedRecItem({ rec: row.rec, review: row.review });
                       }
                     }}
                     className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
@@ -609,6 +819,7 @@ function PocketUnifiedLedger(): JSX.Element {
                           ✓
                         </span>
                       )}
+
                       {row.kind === "happy8" ? (
                         <div className="min-w-0 space-y-1">
                           <div className="flex items-center gap-1.5">
@@ -623,11 +834,11 @@ function PocketUnifiedLedger(): JSX.Element {
                             {dateStr} · {row.bet.rows.length}注 · {row.bet.rows.length * 2}元
                           </div>
                         </div>
-                      ) : (
+                      ) : row.kind === "football" ? (
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[11px] font-bold text-orange-900">
-                              竞彩足球
+                              竞彩
                             </span>
                             <span className="font-mono text-sm font-bold">
                               {row.plan.legs.length === 1
@@ -643,6 +854,30 @@ function PocketUnifiedLedger(): JSX.Element {
                           </div>
                           <div className="truncate text-xs text-muted-foreground">
                             {dateStr} · {row.plan.legs.map((l) => l.home).join(" / ")}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={cn(
+                                "rounded px-1.5 py-0.5 text-[11px] font-bold",
+                                row.kind === "ssq"
+                                  ? "bg-rose-100 text-rose-900"
+                                  : "bg-sky-100 text-sky-900",
+                              )}
+                            >
+                              {row.kind === "ssq" ? "双色球" : "大乐透"}
+                            </span>
+                            <span className="font-mono text-sm font-bold">
+                              {row.rec.target_issue}期
+                            </span>
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {row.rec.stake_amount}元
+                            </span>
+                          </div>
+                          <div className="truncate font-mono text-xs text-muted-foreground">
+                            {row.rec.ticket_text}
                           </div>
                         </div>
                       )}
@@ -663,18 +898,32 @@ function PocketUnifiedLedger(): JSX.Element {
                   </button>
 
                   {!batchEditing && (
-                    <button
-                      type="button"
-                      aria-label="删除此条记录"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSwipedKey(null);
-                        setPendingDeleteKeys([rowKey]);
-                      }}
-                      className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive active:bg-destructive/15 active:text-destructive"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden />
-                    </button>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        aria-label="分享此条记录到微信"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSwipedKey(null);
+                          void openRowShare(row);
+                        }}
+                        className="grid h-9 w-9 place-items-center rounded-lg text-primary transition hover:bg-primary/10"
+                      >
+                        <Share2 className="h-4 w-4" aria-hidden />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="删除此条记录"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSwipedKey(null);
+                          setPendingDeleteKeys([rowKey]);
+                        }}
+                        className="grid h-9 w-9 place-items-center rounded-lg text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden />
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -683,7 +932,7 @@ function PocketUnifiedLedger(): JSX.Element {
         </div>
       )}
 
-      {/* 批量编辑底部吸底操作栏 */}
+      {/* 批量编辑底部吸底栏 */}
       {batchEditing && (
         <div className="fixed inset-x-2 bottom-16 z-30 mx-auto flex max-w-2xl items-center justify-between gap-2 rounded-xl border border-border bg-card/95 p-3 shadow-xl backdrop-blur md:bottom-4">
           <span className="text-xs font-medium">
@@ -694,7 +943,7 @@ function PocketUnifiedLedger(): JSX.Element {
             <button
               type="button"
               onClick={() => {
-                const allKeys = unifiedRows.map((r) => `${r.kind}:${r.id}`);
+                const allKeys = unifiedRows.map(rowKeyOf);
                 const allChecked =
                   allKeys.length > 0 && allKeys.every((k) => selectedKeys.includes(k));
                 setSelectedKeys(allChecked ? [] : allKeys);
@@ -702,7 +951,7 @@ function PocketUnifiedLedger(): JSX.Element {
               className="min-h-[36px] rounded-lg border border-border px-3 text-xs font-medium"
             >
               {unifiedRows.length > 0 &&
-              unifiedRows.every((r) => selectedKeys.includes(`${r.kind}:${r.id}`))
+              unifiedRows.every((r) => selectedKeys.includes(rowKeyOf(r)))
                 ? "取消全选"
                 : "全选当前"}
             </button>
@@ -719,93 +968,162 @@ function PocketUnifiedLedger(): JSX.Element {
         </div>
       )}
 
-      {/* 记录备份与恢复管理卡片（对标原快乐8记录管理） */}
-      <section className="space-y-2.5 rounded-xl border border-border bg-card p-4 shadow-sm">
-        <div>
-          <h3 className="text-sm font-semibold">账本数据管理与备份</h3>
-          <p className="text-xs text-muted-foreground">
-            支持导出快乐8与竞彩足球完整 JSON 备份，或从旧备份文件一键恢复。
-          </p>
-        </div>
-        <input
-          ref={backupFileRef}
-          type="file"
-          accept="application/json,.json"
-          className="hidden"
-          onChange={async (e) => {
-            const file = e.target.files?.[0];
-            e.target.value = "";
-            if (!file) return;
-            try {
-              const raw = JSON.parse(await file.text()) as {
-                bets?: Kl8BetDto[];
-                happy8Bets?: Kl8BetDto[];
-                plans?: JcPlanDto[];
-                footballPlans?: JcPlanDto[];
-              };
-              const betsToRestore = raw.happy8Bets ?? raw.bets ?? [];
-              const plansToRestore = raw.footballPlans ?? raw.plans ?? [];
-              let restoredBets = 0;
-              let restoredPlans = 0;
-              for (const b of betsToRestore) {
-                if (b?.id && Array.isArray(b.rows) && b.rows.length > 0) {
-                  await kl8SaveBet(b);
-                  restoredBets++;
-                }
+      {/* 隐藏文件导入框 */}
+      <input
+        ref={backupFileRef}
+        type="file"
+        accept="application/json,.json"
+        className="hidden"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          try {
+            const raw = JSON.parse(await file.text()) as {
+              bets?: Kl8BetDto[];
+              happy8Bets?: Kl8BetDto[];
+              plans?: JcPlanDto[];
+              footballPlans?: JcPlanDto[];
+            };
+            const betsToRestore = raw.happy8Bets ?? raw.bets ?? [];
+            const plansToRestore = raw.footballPlans ?? raw.plans ?? [];
+            let restoredBets = 0;
+            let restoredPlans = 0;
+            for (const b of betsToRestore) {
+              if (b?.id && Array.isArray(b.rows) && b.rows.length > 0) {
+                await kl8SaveBet(b);
+                restoredBets++;
               }
-              for (const p of plansToRestore) {
-                if (p?.id && Array.isArray(p.legs) && p.legs.length > 0) {
-                  await jcSavePlan(p);
-                  restoredPlans++;
-                }
-              }
-              await Promise.all([
-                queryClient.invalidateQueries({ queryKey: ["kl8"] }),
-                queryClient.invalidateQueries({ queryKey: ["jc"] }),
-              ]);
-              say(`恢复完成：快乐8 ${restoredBets} 条、竞彩足球 ${restoredPlans} 条`);
-            } catch (err) {
-              say(`备份文件解析失败：${(err as Error).message}`);
             }
-          }}
-        />
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              const payload = {
-                format: "pocket-unified-backup-v1",
-                exportedAt: new Date().toISOString(),
-                happy8Bets: kl8Query.data?.bets ?? [],
-                happy8Draws: kl8Query.data?.draws ?? {},
-                footballPlans: jcQuery.data?.plans ?? [],
-              };
-              const blob = new Blob([JSON.stringify(payload, null, 2)], {
-                type: "application/json;charset=utf-8",
-              });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement("a");
-              a.href = url;
-              a.download = `选号簿备份-${new Date().toISOString().slice(0, 10)}.json`;
-              a.click();
-              window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-              say("已生成并下载本地账本备份");
-            }}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background py-2 text-xs font-medium"
-          >
-            <Download className="h-3.5 w-3.5" aria-hidden />
-            导出 JSON 备份
-          </button>
-          <button
-            type="button"
-            onClick={() => backupFileRef.current?.click()}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background py-2 text-xs font-medium"
-          >
-            <Upload className="h-3.5 w-3.5" aria-hidden />
-            恢复 JSON 备份
-          </button>
+            for (const p of plansToRestore) {
+              if (p?.id && Array.isArray(p.legs) && p.legs.length > 0) {
+                await jcSavePlan(p);
+                restoredPlans++;
+              }
+            }
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: ["kl8"] }),
+              queryClient.invalidateQueries({ queryKey: ["jc"] }),
+            ]);
+            say(`恢复完成：快乐8 ${restoredBets} 条、竞彩足球 ${restoredPlans} 条`);
+          } catch (err) {
+            say(`备份文件解析失败：${(err as Error).message}`);
+          }
+        }}
+      />
+
+      {/* 「更多管理」底部抽屉 */}
+      {moreMenuOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
+          <div className="w-full max-w-md space-y-2 rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl">
+            <div className="mb-2 flex items-center justify-between border-b border-border pb-2.5">
+              <strong className="text-sm font-bold">账本数据管理</strong>
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen(false)}
+                aria-label="关闭账本管理弹窗"
+                className="rounded-lg border border-border p-1.5"
+              >
+                <X className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
+
+            {cloudConnected ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  cloudSyncMutation.mutate();
+                }}
+                disabled={cloudSyncMutation.isPending}
+                className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl border border-border bg-background px-3.5 text-left text-xs font-semibold"
+              >
+                <Cloud className="h-4 w-4 text-primary" aria-hidden />
+                云端 D1 双向同步
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  navigate("/settings");
+                }}
+                className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl border border-border bg-background px-3.5 text-left text-xs font-semibold"
+              >
+                <Cloud className="h-4 w-4 text-primary" aria-hidden />
+                绑定云端 D1 多端互通
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setMoreMenuOpen(false);
+                setManualKl8Open(true);
+              }}
+              className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl border border-border bg-background px-3.5 text-left text-xs font-semibold"
+            >
+              <Edit3 className="h-4 w-4 text-primary" aria-hidden />
+              手动录入快乐8开奖号码
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMoreMenuOpen(false);
+                setBatchEditing((prev) => !prev);
+                setSelectedKeys([]);
+                setSwipedKey(null);
+              }}
+              className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl border border-border bg-background px-3.5 text-left text-xs font-semibold"
+            >
+              <CheckSquare className="h-4 w-4 text-primary" aria-hidden />
+              {batchEditing ? "退出批量删除" : "批量选择删除记录"}
+            </button>
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  const payload = {
+                    format: "pocket-unified-backup-v1",
+                    exportedAt: new Date().toISOString(),
+                    happy8Bets: kl8Bets,
+                    happy8Draws: kl8Draws,
+                    footballPlans: jcPlans,
+                  };
+                  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+                    type: "application/json;charset=utf-8",
+                  });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = `选号簿备份-${new Date().toISOString().slice(0, 10)}.json`;
+                  a.click();
+                  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  say("已生成并下载本地账本备份");
+                }}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-border bg-background text-xs font-medium"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden />
+                导出 JSON 备份
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  backupFileRef.current?.click();
+                }}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-border bg-background text-xs font-medium"
+              >
+                <Upload className="h-3.5 w-3.5" aria-hidden />
+                恢复 JSON 备份
+              </button>
+            </div>
+          </div>
         </div>
-      </section>
+      )}
 
       {/* 删除二次确认弹窗 */}
       {pendingDeleteKeys && pendingDeleteKeys.length > 0 && (
@@ -818,6 +1136,8 @@ function PocketUnifiedLedger(): JSX.Element {
             setBatchEditing(false);
             queryClient.invalidateQueries({ queryKey: ["kl8"] });
             queryClient.invalidateQueries({ queryKey: ["jc"] });
+            queryClient.invalidateQueries({ queryKey: ["recommendations"] });
+            queryClient.invalidateQueries({ queryKey: ["reviews"] });
             say(msg);
           }}
           onError={(err) => say(err)}
@@ -835,7 +1155,11 @@ function PocketUnifiedLedger(): JSX.Element {
             setManualKl8Form({ issue, numbersText: "", topPrize: "" });
             setManualKl8Open(true);
           }}
-          onSharePreview={(preview) => setSharePreview(preview)}
+          onSharePayload={(payload) => {
+            setSelectedKl8Bet(null);
+            setShareNotice("");
+            setSharePayload(payload);
+          }}
           onDeleted={() => {
             setSelectedKl8Bet(null);
             queryClient.invalidateQueries({ queryKey: ["kl8"] });
@@ -851,6 +1175,11 @@ function PocketUnifiedLedger(): JSX.Element {
           plan={selectedJcPlan}
           resultsMap={jcResults}
           onClose={() => setSelectedJcPlan(null)}
+          onSharePayload={(payload) => {
+            setSelectedJcPlan(null);
+            setShareNotice("");
+            setSharePayload(payload);
+          }}
           onUpdated={(updated) => {
             setSelectedJcPlan(updated);
             queryClient.invalidateQueries({ queryKey: ["jc"] });
@@ -864,47 +1193,132 @@ function PocketUnifiedLedger(): JSX.Element {
         />
       )}
 
-      {/* 分享图片预览弹窗 */}
-      {sharePreview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-card p-4 shadow-2xl">
-            <div className="mb-3 flex items-center justify-between">
-              <strong className="text-sm">高清核对分享长图</strong>
-              <button
-                type="button"
-                onClick={() => setSharePreview(null)}
-                className="rounded-lg border border-border p-1.5"
-              >
-                <X className="h-4 w-4" aria-hidden />
-              </button>
-            </div>
-            <img
-              src={sharePreview.dataUrl}
-              alt="快乐8选号分享卡"
-              className="w-full rounded-xl border border-border"
-            />
-            <p className="mt-2 text-center text-xs text-muted-foreground">
-              可长按图片保存，或点击下方下载到相册/文件
-            </p>
-            <div className="mt-3 flex gap-2">
-              <a
-                href={sharePreview.dataUrl}
-                download={sharePreview.fileName}
-                className="flex min-h-[40px] flex-1 items-center justify-center rounded-lg bg-primary text-xs font-semibold text-primary-foreground"
-              >
-                保存图片
-              </a>
-              <button
-                type="button"
-                onClick={() => setSharePreview(null)}
-                className="min-h-[40px] flex-1 rounded-lg border border-border text-xs font-medium"
-              >
-                关闭
-              </button>
+      {/* 双色球/大乐透详情抽屉 */}
+      {selectedRecItem && (
+        <RecommendationDetailModal
+          rec={selectedRecItem.rec}
+          review={selectedRecItem.review}
+          onClose={() => setSelectedRecItem(null)}
+          onSharePayload={(payload) => {
+            setSelectedRecItem(null);
+            setShareNotice("");
+            setSharePayload(payload);
+          }}
+          onDeleted={() => {
+            setSelectedRecItem(null);
+            queryClient.invalidateQueries({ queryKey: ["recommendations"] });
+            queryClient.invalidateQueries({ queryKey: ["reviews"] });
+            say("已删除选号记录");
+          }}
+          onToast={say}
+        />
+      )}
+
+      {/* 统一微信/系统分享弹窗（内部图片区域可滚动，底部按钮始终钉死可见） */}
+      {sharePayload && (() => {
+        const shareEnv = getShareEnvironment();
+        return (
+          <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/60 p-3 sm:items-center sm:p-4">
+            <div className="flex max-h-[88dvh] w-full max-w-md flex-col rounded-2xl bg-card p-4 shadow-2xl">
+              <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold">分享选号单到微信</h3>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    {sharePayload.title}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSharePayload(null);
+                    setShareNotice("");
+                    setShareBusy(false);
+                  }}
+                  aria-label="关闭分享预览"
+                  className="shrink-0 rounded-lg border border-border p-1.5"
+                >
+                  <X className="h-4 w-4" aria-hidden />
+                </button>
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto rounded-xl border border-border bg-muted/35 p-2">
+                <img
+                  src={sharePayload.dataUrl}
+                  alt={sharePayload.title}
+                  className="w-full rounded-lg"
+                />
+              </div>
+
+              <div className="mt-3 shrink-0 space-y-2 border-t border-border pt-3">
+                {shareNotice ? (
+                  <p className="rounded-lg bg-emerald-50 px-3 py-2 text-center text-xs font-medium text-emerald-900">
+                    {shareNotice}
+                  </p>
+                ) : (
+                  <p className="text-center text-[11px] leading-snug text-muted-foreground">
+                    {shareEnv === "desktop-web"
+                      ? "电脑网页版点下方按钮可将图片复制到剪贴板，在微信窗口按 Ctrl+V 发送（手机安装 APK 后可一键直唤微信）"
+                      : "手机可直接点下方「分享到微信」，或长按上方图片保存发送"}
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  disabled={shareBusy}
+                  onClick={async () => {
+                    setShareBusy(true);
+                    try {
+                      const msg = await shareToWeChatOrSystem(sharePayload);
+                      setShareNotice(msg);
+                    } catch (err) {
+                      setShareNotice((err as Error).message || "分享失败，请使用保存图片或复制文字");
+                    } finally {
+                      setShareBusy(false);
+                    }
+                  }}
+                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  <Share2 className="h-4 w-4" aria-hidden />
+                  {shareBusy
+                    ? "处理中…"
+                    : shareEnv === "desktop-web"
+                      ? "复制选号图发微信（Ctrl+V）"
+                      : "分享到微信 / 系统分享"}
+                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const msg = saveShareImage(sharePayload);
+                      setShareNotice(msg);
+                    }}
+                    className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-border text-xs font-medium"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden />
+                    保存图片
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await copyShareText(sharePayload.text);
+                        setShareNotice("已复制完整号码文字，可切到微信粘贴发送");
+                      } catch (err) {
+                        setShareNotice((err as Error).message);
+                      }
+                    }}
+                    className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-border text-xs font-medium"
+                  >
+                    <Copy className="h-3.5 w-3.5" aria-hidden />
+                    复制文字
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 手动录入快乐8开奖弹窗 */}
       {manualKl8Open && (
@@ -921,6 +1335,7 @@ function PocketUnifiedLedger(): JSX.Element {
               <button
                 type="button"
                 onClick={() => setManualKl8Open(false)}
+                aria-label="关闭手动录奖"
                 className="rounded-lg border border-border p-1.5"
               >
                 <X className="h-4 w-4" aria-hidden />
@@ -995,12 +1410,131 @@ function PocketUnifiedLedger(): JSX.Element {
   );
 }
 
+function RecommendationDetailModal({
+  rec,
+  review,
+  onClose,
+  onSharePayload,
+  onDeleted,
+  onToast,
+}: {
+  rec: RecommendationDto;
+  review: ReviewDto | null;
+  onClose: () => void;
+  onSharePayload: (payload: ShareCardPayload) => void;
+  onDeleted: () => void;
+  onToast: (msg: string) => void;
+}): JSX.Element {
+  const deleteMutation = useMutation({
+    mutationFn: () => deleteRecommendations([rec.id]),
+    onSuccess: onDeleted,
+    onError: (err) => onToast(String(err)),
+  });
+
+  const lotteryLabel = rec.lottery_type === "ssq" ? "双色球" : "大乐透";
+  const pName = rec.lottery_type === "ssq" ? "红" : "前";
+  const sName = rec.lottery_type === "ssq" ? "蓝" : "后";
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
+      <div className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-card pb-3">
+          <div>
+            <h3 className="text-base font-bold">
+              {lotteryLabel} · 第 {rec.target_issue} 期
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              投入 {rec.stake_amount} 元 · 评分 {rec.heuristic_score.toFixed(2)} ·{" "}
+              {toneLabel(rec.parsed_request.tone as string)}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭详情"
+            className="rounded-lg border border-border p-1.5"
+          >
+            <X className="h-4 w-4" aria-hidden />
+          </button>
+        </div>
+
+        <div className="space-y-3 py-3">
+          <TicketBallsView
+            ticket={rec.recommended_numbers}
+            fallbackText={rec.ticket_text}
+          />
+
+          <div className="rounded-lg border border-border bg-background p-3 text-xs">
+            <div className="font-semibold">开奖复盘状态</div>
+            {review ? (
+              <p className="mt-1 text-muted-foreground">
+                命中 {pName} {review.primary_hits} · {sName} {review.secondary_hits}
+                {review.notes ? ` · ${review.notes}` : ""}
+              </p>
+            ) : (
+              <p className="mt-1 text-muted-foreground">
+                尚未复盘，开奖后在账本顶部点「核对开奖与赛果」自动结算。
+              </p>
+            )}
+          </div>
+
+          <div className="rounded-lg bg-muted/40 p-3 text-xs leading-relaxed whitespace-pre-wrap">
+            {rec.analysis.markdown}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const payload = await buildRecommendationSharePayload(rec, review);
+                  onSharePayload(payload);
+                } catch (err) {
+                  onToast((err as Error).message);
+                }
+              }}
+              className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 text-xs font-semibold text-white"
+            >
+              <Share2 className="h-3.5 w-3.5" aria-hidden />
+              分享到微信
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await copyShareText(rec.ticket_text);
+                  onToast("已复制号码");
+                } catch {
+                  onToast("复制失败");
+                }
+              }}
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-border text-xs font-medium"
+            >
+              <Copy className="h-3.5 w-3.5" aria-hidden />
+              复制号码
+            </button>
+            <button
+              type="button"
+              onClick={() => deleteMutation.mutate()}
+              disabled={deleteMutation.isPending}
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-destructive/40 text-xs font-medium text-destructive"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden />
+              删除此条
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Kl8DetailModal({
   bet,
   draw,
   onClose,
   onManualDraw,
-  onSharePreview,
+  onSharePayload,
   onDeleted,
   onToast,
 }: {
@@ -1014,7 +1548,7 @@ function Kl8DetailModal({
   };
   onClose: () => void;
   onManualDraw: (issue: string) => void;
-  onSharePreview: (preview: { dataUrl: string; fileName: string }) => void;
+  onSharePayload: (payload: ShareCardPayload) => void;
   onDeleted: () => void;
   onToast: (msg: string) => void;
 }): JSX.Element {
@@ -1041,6 +1575,7 @@ function Kl8DetailModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="关闭快乐8详情"
             className="rounded-lg border border-border p-1.5"
           >
             <X className="h-4 w-4" aria-hidden />
@@ -1134,9 +1669,23 @@ function Kl8DetailModal({
               type="button"
               onClick={async () => {
                 try {
-                  await navigator.clipboard.writeText(
-                    formatHappy8ShareText(bet, settlement),
-                  );
+                  const payload = await buildHappy8SharePayload(bet, settlement);
+                  onSharePayload(payload);
+                } catch (err) {
+                  onToast((err as Error).message);
+                }
+              }}
+              className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 text-xs font-semibold text-white"
+            >
+              <Share2 className="h-3.5 w-3.5" aria-hidden />
+              分享到微信
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const payload = await buildHappy8SharePayload(bet, settlement);
+                  await copyShareText(payload.text);
                   onToast("已复制选号核对文字");
                 } catch {
                   onToast("复制受限，请使用分享图片");
@@ -1149,27 +1698,12 @@ function Kl8DetailModal({
             </button>
             <button
               type="button"
-              onClick={async () => {
-                try {
-                  const png = await renderHappy8SharePng(bet, settlement);
-                  onSharePreview({ dataUrl: png.dataUrl, fileName: png.fileName });
-                } catch (err) {
-                  onToast((err as Error).message);
-                }
-              }}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary py-2 text-xs font-semibold text-primary-foreground"
-            >
-              <ImageIcon className="h-3.5 w-3.5" aria-hidden />
-              生成分享长图
-            </button>
-            <button
-              type="button"
               onClick={() => deleteMutation.mutate()}
               disabled={deleteMutation.isPending}
-              className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg border border-destructive/40 py-2 text-xs font-medium text-destructive"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-destructive/40 py-2 text-xs font-medium text-destructive"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden />
-              删除此条记录
+              删除此条
             </button>
           </div>
         </div>
@@ -1182,13 +1716,26 @@ function JcPlanDetailModal({
   plan,
   resultsMap,
   onClose,
+  onSharePayload,
   onUpdated,
   onDeleted,
   onToast,
 }: {
   plan: JcPlanDto;
-  resultsMap: Record<string, { matchId: string; home: number; away: number; halfHome?: number | null; halfAway?: number | null; status: string; manual: boolean }>;
+  resultsMap: Record<
+    string,
+    {
+      matchId: string;
+      home: number;
+      away: number;
+      halfHome?: number | null;
+      halfAway?: number | null;
+      status: string;
+      manual: boolean;
+    }
+  >;
   onClose: () => void;
+  onSharePayload: (payload: ShareCardPayload) => void;
   onUpdated: (plan: JcPlanDto) => void;
   onDeleted: () => void;
   onToast: (msg: string) => void;
@@ -1257,6 +1804,7 @@ function JcPlanDetailModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="关闭竞彩详情"
             className="rounded-lg border border-border p-1.5"
           >
             <X className="h-4 w-4" aria-hidden />
@@ -1354,7 +1902,6 @@ function JcPlanDetailModal({
             </div>
           )}
 
-          {/* 确认实际出票票面 SP */}
           {!plan.ticket && (
             <div className="space-y-2 rounded-lg border border-border p-3">
               <strong className="text-xs font-semibold">收到实体票后确认实际出票 SP</strong>
@@ -1404,15 +1951,29 @@ function JcPlanDetailModal({
               type="button"
               onClick={async () => {
                 try {
-                  await navigator.clipboard.writeText(
-                    formatFootballTicketText(plan, settlement),
-                  );
+                  const payload = await buildFootballSharePayload(plan, settlement);
+                  onSharePayload(payload);
+                } catch (err) {
+                  onToast((err as Error).message);
+                }
+              }}
+              className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 text-xs font-semibold text-white"
+            >
+              <Share2 className="h-3.5 w-3.5" aria-hidden />
+              分享到微信
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const payload = await buildFootballSharePayload(plan, settlement);
+                  await copyShareText(payload.text);
                   onToast("已复制出票参考文字");
                 } catch {
                   onToast("复制失败");
                 }
               }}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary py-2 text-xs font-semibold text-primary-foreground"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border py-2 text-xs font-medium"
             >
               <Copy className="h-3.5 w-3.5" aria-hidden />
               复制出票文字
@@ -1450,10 +2011,15 @@ function DeleteConfirmModal({
   const footballIds = targetKeys
     .filter((k) => k.startsWith("football:"))
     .map((k) => k.slice("football:".length));
+  const recIds = targetKeys
+    .filter((k) => k.startsWith("rec:"))
+    .map((k) => Number(k.slice("rec:".length)))
+    .filter((id) => Number.isInteger(id) && id > 0);
 
   const detailParts: string[] = [];
   if (happyIds.length > 0) detailParts.push(`快乐8 ${happyIds.length} 条`);
   if (footballIds.length > 0) detailParts.push(`竞彩足球 ${footballIds.length} 条`);
+  if (recIds.length > 0) detailParts.push(`双色/大乐 ${recIds.length} 条`);
 
   const confirmMutation = useMutation({
     mutationFn: async () => {
@@ -1462,6 +2028,9 @@ function DeleteConfirmModal({
       }
       for (const id of footballIds) {
         await jcDeletePlan(id);
+      }
+      if (recIds.length > 0) {
+        await deleteRecommendations(recIds);
       }
     },
     onSuccess: () => {

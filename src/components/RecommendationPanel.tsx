@@ -1,20 +1,29 @@
 /**
- * Natural-language recommendation panel.
+ * Structured + optional natural-language recommendation panel for SSQ and DLT.
  *
  * Flow:
- * 1. User types a free-form request ("双色球 20 元稳一点").
- * 2. TS layer parses it into a `ParsedRequest`.
- * 3. Pulls validated history from SQLite via `list_draws`.
- * 4. Generates a multi-strategy ranked candidate pool.
- * 5. Ships the pool + context to Rust for LLM-backed selection and analysis.
- * 6. Persisted recommendation comes back and renders inline.
+ * 1. User selects structured chips (bets/amount, strategy tone, DLT additional)
+ *    or expands optional custom natural-language prompt & saved presets.
+ * 2. In Tauri, automatically syncs history draws if local DB has fewer than
+ *    `historyWindowSize`, then scores candidates and invokes Rust LLM selection.
+ * 3. In plain browser dev preview (no Tauri host), falls back to deterministic
+ *    sample history so users can preview colored ball layouts seamlessly.
  */
 
-import { useMutation } from "@tanstack/react-query";
-import { Plus, Sparkles, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ChevronDown,
+  ChevronUp,
+  Plus,
+  RefreshCw,
+  Save,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 
-import { getRuleVersion } from "@/domain/lotteryRules";
+import { getRuleVersion, type LotteryType } from "@/domain/lotteryRules";
 import { parseUserRequest, type ParsedRequest } from "@/domain/parsing";
 import {
   generateLlmCandidateBundle,
@@ -30,6 +39,7 @@ import type { Ticket } from "@/domain/ticketMath";
 import {
   createRecommendation,
   listDraws,
+  syncDraws,
   type DrawDto,
   type LlmCandidatePayload,
   type RecommendationOutput,
@@ -45,223 +55,600 @@ interface RequestPreset {
   text: string;
 }
 
-export function RecommendationPanel(): JSX.Element {
-  const [userRequest, setUserRequest] = useState("");
-  const [result, setResult] = useState<RecommendationOutput | null>(null);
+interface BudgetOption {
+  id: string;
+  label: string;
+  subLabel: string;
+  amount: number;
+}
+
+const SSQ_BUDGET_OPTIONS: readonly BudgetOption[] = [
+  { id: "1", label: "1 注", subLabel: "2 元", amount: 2 },
+  { id: "5", label: "5 注", subLabel: "10 元", amount: 10 },
+  { id: "7m", label: "7 红复式", subLabel: "14 元", amount: 14 },
+  { id: "10", label: "10 注", subLabel: "20 元", amount: 20 },
+];
+
+const DLT_BASE_OPTIONS: readonly BudgetOption[] = [
+  { id: "1", label: "1 注", subLabel: "2 元", amount: 2 },
+  { id: "5", label: "5 注", subLabel: "10 元", amount: 10 },
+  { id: "6m", label: "6+2 复式", subLabel: "12 元", amount: 12 },
+  { id: "10", label: "10 注", subLabel: "20 元", amount: 20 },
+];
+
+const DLT_EXTRA_OPTIONS: readonly BudgetOption[] = [
+  { id: "1", label: "1 注追加", subLabel: "3 元", amount: 3 },
+  { id: "5", label: "5 注追加", subLabel: "15 元", amount: 15 },
+  { id: "6m", label: "6+2 追加", subLabel: "18 元", amount: 18 },
+  { id: "10", label: "10 注追加", subLabel: "30 元", amount: 30 },
+];
+
+const STRATEGY_OPTIONS = [
+  { key: "steady", label: "稳健", phrase: "稳一点", desc: "偏稳健均衡" },
+  { key: "balanced", label: "均衡", phrase: "平衡", desc: "冷热与遗漏均衡" },
+  { key: "anti", label: "反热门", phrase: "反热门", desc: "错开大众常见号" },
+  { key: "aggressive", label: "激进", phrase: "激进", desc: "偏冷门分散组合" },
+] as const;
+
+interface DraftProposal {
+  parsed: ParsedRequest;
+  history: readonly DrawRecord[];
+  bundle: CandidateBundle;
+}
+
+export function RecommendationPanel({
+  lotteryType = "ssq",
+}: {
+  lotteryType?: LotteryType;
+}): JSX.Element {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  const [selectedBudgetId, setSelectedBudgetId] = useState<string>("5");
+  const [strategyKey, setStrategyKey] =
+    useState<(typeof STRATEGY_OPTIONS)[number]["key"]>("steady");
+  const [dltAdditional, setDltAdditional] = useState<boolean>(false);
+  const [customOpen, setCustomOpen] = useState<boolean>(false);
+  const [customRequest, setCustomRequest] = useState<string>("");
+  const [recentOpen, setRecentOpen] = useState<boolean>(false);
+  const [draftProposal, setDraftProposal] = useState<DraftProposal | null>(null);
   const [presets, setPresets] = useState<RequestPreset[]>([]);
-  const [presetForm, setPresetForm] = useState({ label: "", text: "" });
+  const [presetLabel, setPresetLabel] = useState("");
 
   useEffect(() => {
     setPresets(loadPresets());
   }, []);
 
-  const mutation = useMutation({
-    mutationFn: async (text: string) => runPipeline(text),
-    onSuccess: (payload) => setResult(payload),
+  useEffect(() => {
+    setDraftProposal(null);
+  }, [lotteryType]);
+
+  const drawsQuery = useQuery({
+    queryKey: ["draws", lotteryType, "picker-preview"],
+    queryFn: () => listDraws(lotteryType, 5),
+    staleTime: 30_000,
+    retry: 0,
   });
 
-  return (
-    <section className="space-y-4 rounded-lg border border-border p-4 sm:p-5">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 className="text-lg font-semibold">生成推荐</h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            用自然语言描述需求，本地评分后由智能模型生成解释。
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => mutation.mutate(userRequest)}
-          disabled={mutation.isPending || userRequest.trim().length === 0}
-          className={cn(
-            "inline-flex shrink-0 items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground",
-            "disabled:opacity-60 disabled:cursor-not-allowed",
-            "hover:bg-primary/90 transition-colors",
-          )}
-        >
-          <Sparkles className="h-4 w-4" aria-hidden />
-          生成推荐
-        </button>
-      </header>
+  const syncMutation = useMutation({
+    mutationFn: () => syncDraws(300),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["draws"] });
+      queryClient.invalidateQueries({ queryKey: ["sync-runs"] });
+    },
+  });
 
-      <div className="flex flex-col gap-2">
-        <textarea
-          value={userRequest}
-          onChange={(event) => setUserRequest(event.target.value)}
-          placeholder="例如：双色球 20 元稳一点"
-          rows={2}
-          className={cn(
-            "w-full rounded-md border border-border bg-background px-3 py-2 text-sm",
-            "focus:outline-none focus:ring-2 focus:ring-ring",
-          )}
-        />
-        <div className="flex flex-wrap gap-1.5">
-          {[
-            "双色球 20 元稳一点",
-            "双色球 10 元反热门",
-            "大乐透 15 元 追加 平衡",
-            "大乐透 20 元激进",
-          ].map((quickText) => (
+  const budgetOptions = useMemo(() => {
+    if (lotteryType === "ssq") return SSQ_BUDGET_OPTIONS;
+    return dltAdditional ? DLT_EXTRA_OPTIONS : DLT_BASE_OPTIONS;
+  }, [lotteryType, dltAdditional]);
+
+  const activeBudget =
+    budgetOptions.find((opt) => opt.id === selectedBudgetId) ?? budgetOptions[1];
+  const activeStrategy =
+    STRATEGY_OPTIONS.find((s) => s.key === strategyKey) ?? STRATEGY_OPTIONS[0];
+
+  const synthesizedRequest = useMemo(() => {
+    const name = lotteryType === "ssq" ? "双色球" : "大乐透";
+    const extraPart = lotteryType === "dlt" && dltAdditional ? " 追加" : "";
+    return `${name} ${activeBudget.amount} 元${extraPart} ${activeStrategy.phrase}`;
+  }, [lotteryType, activeBudget.amount, dltAdditional, activeStrategy.phrase]);
+
+  const effectiveRequest =
+    customOpen && customRequest.trim().length > 0
+      ? customRequest.trim()
+      : synthesizedRequest;
+
+  const generateMutation = useMutation({
+    mutationFn: async (opts: { text: string; explore?: boolean }) =>
+      buildDraftProposal(opts.text, Boolean(opts.explore)),
+    onSuccess: (proposal) => {
+      setDraftProposal(proposal);
+    },
+  });
+
+  const saveMutation = useMutation({
+    mutationFn: async (proposal: DraftProposal) =>
+      submitToRust(proposal.parsed, proposal.history, proposal.bundle),
+    onSuccess: (saved) => {
+      queryClient.invalidateQueries({ queryKey: ["recommendations"] });
+      navigate(`/records?open=rec:${saved.id}&share=1`);
+    },
+  });
+
+  const recentDraws = drawsQuery.data ?? [];
+  const latestDraw = recentDraws[0] ?? null;
+
+  return (
+    <div className="space-y-4 pb-20 md:pb-24">
+      {/* 顶部单行期号与近期开奖条 */}
+      <section className="rounded-xl bg-gradient-to-br from-[#2b436c] to-[#4c52c8] p-4 text-white shadow-md">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <span className="text-[11px] font-semibold tracking-wider text-white/75 uppercase">
+              {lotteryType === "ssq" ? "福彩双色球 · 智能选号" : "体彩大乐透 · 智能选号"}
+            </span>
+            <div className="mt-1 font-mono text-lg font-bold">
+              {latestDraw ? `最新开奖第 ${latestDraw.issue} 期` : "历史期号本地就绪"}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
-              key={quickText}
               type="button"
-              onClick={() => setUserRequest(quickText)}
-              className="rounded-full border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground transition-colors active:bg-accent"
+              onClick={() => setRecentOpen((v) => !v)}
+              aria-expanded={recentOpen}
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white/15 px-2.5 text-xs font-medium text-white"
             >
-              {quickText}
+              近期开奖
+              {recentOpen ? (
+                <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+              )}
             </button>
-          ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <PresetEditor
-            form={presetForm}
-            presets={presets}
-            onFormChange={setPresetForm}
-            onAdd={() => {
-              const text = presetForm.text.trim();
-              if (!text) return;
-              const label = presetForm.label.trim() || makePresetLabel(text);
-              const next = [
-                ...presets,
-                { id: `${Date.now()}-${Math.random().toString(16).slice(2)}`, label, text },
-              ];
-              savePresets(next);
-              setPresets(next);
-              setPresetForm({ label: "", text: "" });
-            }}
-            onApply={(text) => setUserRequest(text)}
-            onDelete={(id) => {
-              const next = presets.filter((preset) => preset.id !== id);
-              savePresets(next);
-              setPresets(next);
-            }}
-          />
-        </div>
-        <div className="flex items-center justify-between">
-          <div className="text-xs text-muted-foreground">
-            {mutation.isPending && "正在解析 / 抽样 / 请求智能模型…"}
+            <button
+              type="button"
+              onClick={() => syncMutation.mutate()}
+              disabled={syncMutation.isPending}
+              aria-label="同步历史开奖"
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white/15 px-2.5 text-xs font-medium text-white disabled:opacity-50"
+            >
+              <RefreshCw
+                className={cn("h-3.5 w-3.5", syncMutation.isPending && "animate-spin")}
+                aria-hidden
+              />
+              同步
+            </button>
           </div>
         </div>
-      </div>
 
-      {mutation.isError && (
-        <p className="text-sm text-destructive">
-          生成失败：{(mutation.error as Error).message}
-        </p>
+        {recentOpen && (
+          <div className="mt-3 space-y-2 border-t border-white/20 pt-3">
+            {recentDraws.length === 0 ? (
+              <p className="text-xs text-white/80">
+                {drawsQuery.isError
+                  ? "网页预览模式暂不连本地数据库；真机 APK 会自动同步近 300 期官方开奖。"
+                  : "暂无本地开奖缓存，点右上角「同步」或直接生成时会自动补齐。"}
+              </p>
+            ) : (
+              recentDraws.slice(0, 3).map((draw) => (
+                <div key={draw.id} className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-white/80">
+                    <span className="font-mono font-semibold">第 {draw.issue} 期</span>
+                    <span>{draw.draw_date}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {(lotteryType === "ssq" ? draw.numbers.red ?? [] : draw.numbers.front ?? []).map(
+                      (n) => (
+                        <span
+                          key={`p-${n}`}
+                          className="grid h-6 w-6 place-items-center rounded-full bg-rose-500/90 font-mono text-[11px] font-bold text-white"
+                        >
+                          {String(n).padStart(2, "0")}
+                        </span>
+                      ),
+                    )}
+                    {(lotteryType === "ssq" ? draw.numbers.blue ?? [] : draw.numbers.back ?? []).map(
+                      (n) => (
+                        <span
+                          key={`s-${n}`}
+                          className="grid h-6 w-6 place-items-center rounded-full bg-sky-500/90 font-mono text-[11px] font-bold text-white"
+                        >
+                          {String(n).padStart(2, "0")}
+                        </span>
+                      ),
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* 结构化参数点选卡 */}
+      <section className="space-y-4 rounded-xl border border-border bg-card p-4 shadow-sm">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold">选号参数设置</h2>
+            <p className="text-xs text-muted-foreground">
+              点选注数与风格即可生成，缺历史数据时自动补齐
+            </p>
+          </div>
+          {lotteryType === "dlt" && (
+            <button
+              type="button"
+              onClick={() => setDltAdditional((v) => !v)}
+              aria-pressed={dltAdditional}
+              className={cn(
+                "min-h-[34px] shrink-0 rounded-full border px-3 text-xs font-semibold transition",
+                dltAdditional
+                  ? "border-primary bg-primary/12 text-primary"
+                  : "border-border bg-background text-muted-foreground",
+              )}
+            >
+              {dltAdditional ? "已选追加 (+1元)" : "追加投注"}
+            </button>
+          )}
+        </div>
+
+        {/* 注数 / 金额胶囊 */}
+        <div className="space-y-1.5">
+          <div className="text-xs font-medium text-muted-foreground">方案规模</div>
+          <div className="grid grid-cols-4 gap-2">
+            {budgetOptions.map((opt) => {
+              const active = opt.id === activeBudget.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSelectedBudgetId(opt.id)}
+                  className={cn(
+                    "flex min-h-[54px] flex-col items-center justify-center rounded-xl border px-1 py-1.5 text-center transition active:scale-[0.98]",
+                    active
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-border bg-background text-foreground",
+                  )}
+                >
+                  <strong className="text-xs font-bold">{opt.label}</strong>
+                  <span className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                    {opt.subLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 策略偏好胶囊 */}
+        <div className="space-y-1.5">
+          <div className="text-xs font-medium text-muted-foreground">选号风格</div>
+          <div className="grid grid-cols-4 gap-2">
+            {STRATEGY_OPTIONS.map((item) => {
+              const active = item.key === strategyKey;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setStrategyKey(item.key)}
+                  className={cn(
+                    "min-h-[38px] rounded-lg border px-2 py-1.5 text-xs font-semibold transition",
+                    active
+                      ? "border-foreground bg-foreground text-background"
+                      : "border-border bg-background text-muted-foreground",
+                  )}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 可选折叠：自定义自然语言口令与常用预设 */}
+        <div className="rounded-lg border border-border bg-background/60">
+          <button
+            type="button"
+            onClick={() => setCustomOpen((v) => !v)}
+            aria-expanded={customOpen}
+            className="flex w-full items-center justify-between px-3 py-2.5 text-xs font-medium text-muted-foreground"
+          >
+            <span>自定义口令 / 常用预设（可选）</span>
+            {customOpen ? (
+              <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+            )}
+          </button>
+
+          {customOpen && (
+            <div className="space-y-2.5 border-t border-border p-3">
+              <textarea
+                value={customRequest}
+                onChange={(event) => setCustomRequest(event.target.value)}
+                placeholder={`留空则按上方设置生成：${synthesizedRequest}`}
+                rows={2}
+                className="w-full rounded-md border border-border bg-background px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+
+              <div className="flex items-center gap-2">
+                <input
+                  value={presetLabel}
+                  onChange={(e) => setPresetLabel(e.target.value)}
+                  placeholder="预设备注名（可选）"
+                  className="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const text = effectiveRequest;
+                    const label = presetLabel.trim() || makePresetLabel(text);
+                    const next = [
+                      ...presets,
+                      { id: `${Date.now()}-${Math.random().toString(16).slice(2)}`, label, text },
+                    ];
+                    savePresets(next);
+                    setPresets(next);
+                    setPresetLabel("");
+                  }}
+                  className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-xs font-medium"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden />
+                  存为预设
+                </button>
+              </div>
+
+              {presets.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {presets.map((preset) => (
+                    <span
+                      key={preset.id}
+                      className="inline-flex max-w-full items-center rounded-full border border-border bg-card text-[11px]"
+                    >
+                      <button
+                        type="button"
+                        className="max-w-[200px] truncate px-2.5 py-1 text-foreground"
+                        title={preset.text}
+                        onClick={() => setCustomRequest(preset.text)}
+                      >
+                        {preset.label}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`删除预设 ${preset.label}`}
+                        className="border-l border-border px-2 py-1 text-muted-foreground hover:text-destructive"
+                        onClick={() => {
+                          const next = presets.filter((item) => item.id !== preset.id);
+                          savePresets(next);
+                          setPresets(next);
+                        }}
+                      >
+                        <Trash2 className="h-3 w-3" aria-hidden />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 唯一主 CTA 按钮 */}
+        <button
+          type="button"
+          onClick={() => generateMutation.mutate({ text: effectiveRequest, explore: false })}
+          disabled={generateMutation.isPending || saveMutation.isPending}
+          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition hover:bg-primary/90 disabled:opacity-60"
+        >
+          <Sparkles className="h-4 w-4" aria-hidden />
+          {generateMutation.isPending ? "正在分析历史并生成…" : "生成候选号码"}
+        </button>
+
+        {generateMutation.isError && (
+          <p className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            生成失败：{(generateMutation.error as Error).message}
+          </p>
+        )}
+      </section>
+
+      {/* 生成候选结果卡片 */}
+      {draftProposal && (
+        <section className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-semibold">
+                {draftProposal.parsed.lotteryType === "ssq" ? "双色球" : "大乐透"} · 第{" "}
+                {draftProposal.bundle.targetIssue} 期候选
+              </h3>
+              <p className="text-[11px] text-muted-foreground">
+                {draftProposal.bundle.topCandidate.amount} 元 · 评分{" "}
+                {draftProposal.bundle.topCandidate.scoreSnapshot.score.toFixed(2)} · 策略{" "}
+                {toneLabel(draftProposal.parsed.tone)}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={generateMutation.isPending || saveMutation.isPending}
+              onClick={() => generateMutation.mutate({ text: effectiveRequest, explore: true })}
+              className="min-h-[32px] rounded-lg border border-border px-3 text-xs font-medium hover:bg-secondary disabled:opacity-50"
+            >
+              换一组
+            </button>
+          </div>
+
+          <TicketBallsView
+            ticket={ticketToPayload(draftProposal.bundle.topCandidate.ticket)}
+            fallbackText={draftProposal.bundle.topCandidate.formatted}
+          />
+
+          {saveMutation.isError && (
+            <p className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              保存失败：{(saveMutation.error as Error).message}
+            </p>
+          )}
+        </section>
       )}
 
-      {result && <RecommendationView result={result} />}
-    </section>
+      {/* 固定吸底操作栏：无需下滑即可生成或保存记录并跳转分享 */}
+      <footer
+        id="ssqDltFooter"
+        className="fixed inset-x-3 bottom-[calc(64px+env(safe-area-inset-bottom,0px))] z-30 mx-auto flex min-h-[58px] max-w-2xl items-center justify-between gap-3 rounded-2xl border border-border bg-card/95 px-4 py-2 shadow-[0_12px_32px_-10px_rgba(10,12,20,0.32)] backdrop-blur md:bottom-4 md:left-[calc(14rem+1.5rem)] md:right-6"
+      >
+        {!draftProposal ? (
+          <>
+            <div className="min-w-0 text-xs text-muted-foreground">
+              <strong className="font-semibold text-foreground">{activeBudget.label}</strong>
+              <span className="ml-1.5 font-mono text-[#5457d6]">{activeBudget.subLabel}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => generateMutation.mutate({ text: effectiveRequest, explore: false })}
+              disabled={generateMutation.isPending || saveMutation.isPending}
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-br from-[#5457d6] to-[#7a3fe0] px-5 text-sm font-semibold text-white shadow-[0_8px_20px_-6px_rgba(84,87,214,0.5)] disabled:opacity-50"
+            >
+              <Sparkles className="h-4 w-4" aria-hidden />
+              {generateMutation.isPending ? "生成中…" : "生成候选"}
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="min-w-0 text-xs text-muted-foreground">
+              <div>候选已就绪</div>
+              <strong className="font-mono text-base font-bold text-[#5457d6]">
+                {draftProposal.bundle.topCandidate.amount} 元
+              </strong>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                disabled={generateMutation.isPending || saveMutation.isPending}
+                onClick={() => generateMutation.mutate({ text: effectiveRequest, explore: true })}
+                className="min-h-[44px] rounded-xl border border-border bg-card px-3.5 text-xs font-semibold text-foreground hover:bg-secondary disabled:opacity-50"
+              >
+                换一组
+              </button>
+              <button
+                type="button"
+                disabled={saveMutation.isPending}
+                onClick={() => saveMutation.mutate(draftProposal)}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-gradient-to-br from-[#5457d6] to-[#7a3fe0] px-5 text-sm font-semibold text-white shadow-[0_8px_20px_-6px_rgba(84,87,214,0.5)] disabled:opacity-50"
+              >
+                <Save className="h-4 w-4" aria-hidden />
+                {saveMutation.isPending ? "保存中…" : "保存记录"}
+              </button>
+            </div>
+          </>
+        )}
+      </footer>
+    </div>
   );
 }
 
-function PresetEditor({
-  form,
-  presets,
-  onFormChange,
-  onAdd,
-  onApply,
-  onDelete,
+/**
+ * Renders SSQ / DLT ticket numbers (single, multiple, danTuo) as colored balls.
+ */
+export function TicketBallsView({
+  ticket,
+  fallbackText,
 }: {
-  form: { label: string; text: string };
-  presets: RequestPreset[];
-  onFormChange: (next: { label: string; text: string }) => void;
-  onAdd: () => void;
-  onApply: (text: string) => void;
-  onDelete: (id: string) => void;
+  ticket: Record<string, unknown>;
+  fallbackText?: string;
 }): JSX.Element {
-  return (
-    <div className="w-full space-y-3 rounded-md border border-border bg-card/50 p-3">
-      <div className="grid gap-2 md:grid-cols-[180px_minmax(0,1fr)_auto]">
-        <input
-          value={form.label}
-          onChange={(event) => onFormChange({ ...form, label: event.target.value })}
-          placeholder="预设名称"
-          className="rounded-md border border-border bg-background px-2 py-1.5 text-sm"
-        />
-        <input
-          value={form.text}
-          onChange={(event) => onFormChange({ ...form, text: event.target.value })}
-          placeholder="输入要保存的需求，例如：双色球 20 元 稳健"
-          className="rounded-md border border-border bg-background px-2 py-1.5 text-sm"
-        />
-        <button
-          type="button"
-          onClick={onAdd}
-          disabled={form.text.trim().length === 0}
-          className={cn(
-            "inline-flex items-center justify-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm",
-            "hover:bg-accent hover:text-accent-foreground transition-colors",
-            "disabled:opacity-60 disabled:cursor-not-allowed",
-          )}
-        >
-          <Plus className="h-4 w-4" aria-hidden />
-          添加预设
-        </button>
-      </div>
+  const reds = toNumArray(
+    ticket.reds ?? ticket.redBank ?? ticket.front ?? ticket.frontBank,
+  );
+  const redDan = toNumArray(ticket.redDan ?? ticket.frontDan);
+  const redTuo = toNumArray(ticket.redTuo ?? ticket.frontTuo);
+  const blues = toNumArray(
+    ticket.blues ?? ticket.blueBank ?? ticket.back ?? ticket.backBank,
+  );
+  const backDan = toNumArray(ticket.backDan);
+  const backTuo = toNumArray(ticket.backTuo);
+  const isDanTuo = ticket.mode === "danTuo";
 
-      {presets.length > 0 ? (
-        <div className="flex flex-wrap gap-2">
-          {presets.map((preset) => (
-            <span
-              key={preset.id}
-              className="inline-flex max-w-full items-center rounded-full border border-border bg-background text-xs"
-            >
-              <button
-                type="button"
-                className="max-w-[260px] truncate px-3 py-1 text-muted-foreground hover:text-foreground"
-                title={preset.text}
-                onClick={() => onApply(preset.text)}
-              >
-                {preset.label}
-              </button>
-              <button
-                type="button"
-                className="border-l border-border px-2 py-1 text-muted-foreground hover:text-destructive"
-                title="删除预设"
-                onClick={() => onDelete(preset.id)}
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            </span>
-          ))}
+  const hasBalls =
+    reds.length > 0 ||
+    redDan.length > 0 ||
+    blues.length > 0 ||
+    backDan.length > 0;
+
+  if (!hasBalls) {
+    return (
+      <div className="rounded-lg border border-border bg-background p-3 font-mono text-sm">
+        {fallbackText || "方案已生成"}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg border border-border bg-background p-3">
+      {isDanTuo ? (
+        <div className="space-y-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-muted-foreground">前/红胆</span>
+            {redDan.map((n) => (
+              <Ball key={`rd-${n}`} n={n} color="red" />
+            ))}
+            <span className="ml-1 text-muted-foreground">拖</span>
+            {redTuo.map((n) => (
+              <Ball key={`rt-${n}`} n={n} color="redSoft" />
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-muted-foreground">后/蓝</span>
+            {backDan.map((n) => (
+              <Ball key={`bd-${n}`} n={n} color="blue" />
+            ))}
+            {(backTuo.length > 0 ? backTuo : blues).map((n) => (
+              <Ball key={`bt-${n}`} n={n} color="blue" />
+            ))}
+          </div>
         </div>
       ) : (
-        <p className="text-xs text-muted-foreground">
-          暂无自定义预设。添加后可一键填入上方需求。
-        </p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {reds.map((n) => (
+            <Ball key={`r-${n}`} n={n} color="red" />
+          ))}
+          {reds.length > 0 && blues.length > 0 && (
+            <span className="px-0.5 font-mono text-xs text-muted-foreground">+</span>
+          )}
+          {blues.map((n) => (
+            <Ball key={`b-${n}`} n={n} color="blue" />
+          ))}
+        </div>
+      )}
+      {Boolean(ticket.additional) && (
+        <div className="text-[11px] font-medium text-primary">含追加投注</div>
       )}
     </div>
   );
 }
 
-function RecommendationView({ result }: { result: RecommendationOutput }): JSX.Element {
-  const offlineMessage =
-    result.analysis.error && result.analysis.error.trim().length > 0
-      ? "智能解释调用失败，已回退为本地摘要。可在「设置」测试连接并调整模型或接口地址。"
-      : "智能解释当前为离线摘要。填写接口密钥后重新生成可获得多专家解释。";
-
+function Ball({
+  n,
+  color,
+}: {
+  n: number;
+  color: "red" | "redSoft" | "blue";
+}): JSX.Element {
   return (
-    <article className="space-y-3 rounded-md border border-border bg-card/40 p-4">
-      <header className="space-y-1">
-        <h4 className="text-base font-semibold">
-          {result.ticket_text}
-        </h4>
-        <p className="text-xs text-muted-foreground">
-          目标期号 {result.target_issue} · {result.stake_amount} 元 · 评分 {result.heuristic_score.toFixed(2)}
-          {" "}· 策略 {toneLabel(result.parsed_request.tone as string)}
-        </p>
-      </header>
-      <div className="prose prose-sm max-w-none whitespace-pre-wrap text-sm">
-        {result.analysis.markdown}
-      </div>
-      {result.analysis.source_mode === "offline" && (
-        <p className="text-xs text-amber-700">
-          {offlineMessage}
-        </p>
+    <span
+      className={cn(
+        "grid h-7 w-7 place-items-center rounded-full font-mono text-xs font-bold shadow-sm",
+        color === "red" && "bg-rose-600 text-white",
+        color === "redSoft" && "border border-rose-300 bg-rose-50 text-rose-800",
+        color === "blue" && "bg-blue-600 text-white",
       )}
-    </article>
+    >
+      {String(n).padStart(2, "0")}
+    </span>
   );
+}
+
+function toNumArray(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
 }
 
 function loadPresets(): RequestPreset[] {
@@ -282,32 +669,93 @@ function savePresets(presets: RequestPreset[]) {
 }
 
 function makePresetLabel(text: string): string {
-  return text.length > 16 ? `${text.slice(0, 16)}...` : text;
+  return text.length > 14 ? `${text.slice(0, 14)}...` : text;
 }
 
-async function runPipeline(rawText: string): Promise<RecommendationOutput> {
+function buildPreviewDraws(lotteryType: LotteryType, count: number): DrawRecord[] {
+  const out: DrawRecord[] = [];
+  const primaryMax = lotteryType === "ssq" ? 33 : 35;
+  const primaryCount = lotteryType === "ssq" ? 6 : 5;
+  const secondaryMax = lotteryType === "ssq" ? 16 : 12;
+  const secondaryCount = lotteryType === "ssq" ? 1 : 2;
+
+  for (let i = 0; i < count; i += 1) {
+    const primary: number[] = [];
+    let cursor = ((i * 7) % primaryMax) + 1;
+    while (primary.length < primaryCount) {
+      if (!primary.includes(cursor)) primary.push(cursor);
+      cursor = ((cursor + 4 + (i % 3)) % primaryMax) + 1;
+    }
+    primary.sort((a, b) => a - b);
+
+    const secondary: number[] = [];
+    let sCursor = ((i * 3) % secondaryMax) + 1;
+    while (secondary.length < secondaryCount) {
+      if (!secondary.includes(sCursor)) secondary.push(sCursor);
+      sCursor = ((sCursor + 2) % secondaryMax) + 1;
+    }
+    secondary.sort((a, b) => a - b);
+
+    const issue = String(2026150 - i);
+    if (lotteryType === "ssq") {
+      out.push({
+        lotteryType: "ssq",
+        issue,
+        drawDate: "2026-12-01",
+        red: primary,
+        blue: secondary,
+      });
+    } else {
+      out.push({
+        lotteryType: "dlt",
+        issue,
+        drawDate: "2026-12-01",
+        front: primary,
+        back: secondary,
+      });
+    }
+  }
+  return out;
+}
+
+async function buildDraftProposal(
+  rawText: string,
+  explore: boolean,
+): Promise<DraftProposal> {
   const text = rawText.trim();
-  if (!text) throw new Error("请输入自然语言需求。");
+  if (!text) throw new Error("请先选择或输入选号需求。");
 
   const parsed = parseUserRequest(text);
-  if (parsed.issues.length > 0) {
-    console.warn("parse issues:", parsed.issues);
+  const effectiveParsed: ParsedRequest = explore
+    ? { ...parsed, explorationMode: true }
+    : parsed;
+  const requestedWindow = effectiveParsed.historyWindowSize;
+  const hasTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+  if (hasTauri) {
+    let draws = await listDraws(effectiveParsed.lotteryType, requestedWindow);
+    let history = draws.map(drawDtoToRecord).filter((d): d is DrawRecord => d !== null);
+    if (history.length < requestedWindow) {
+      await syncDraws(Math.max(300, requestedWindow));
+      draws = await listDraws(effectiveParsed.lotteryType, requestedWindow);
+      history = draws.map(drawDtoToRecord).filter((d): d is DrawRecord => d !== null);
+    }
+    if (history.length < requestedWindow) {
+      throw new Error(
+        `官方历史开奖不足 ${requestedWindow} 期（当前 ${history.length} 期），请稍后重试同步。`,
+      );
+    }
+    const analysisHistory = history.slice(0, requestedWindow);
+    const bundle = generateLlmCandidateBundle(effectiveParsed, analysisHistory);
+    return { parsed: effectiveParsed, history: analysisHistory, bundle };
   }
 
-  const requestedWindow = parsed.historyWindowSize;
-  const draws = await listDraws(parsed.lotteryType, requestedWindow);
-  const history: DrawRecord[] = draws
-    .map(drawDtoToRecord)
-    .filter((draw): draw is DrawRecord => draw !== null);
-  if (history.length < requestedWindow) {
-    throw new Error(
-      `当前历史开奖不足 ${requestedWindow} 期（可用 ${history.length} 期）。请先在「历史开奖同步」拉取更多期数，或在需求中指定更小的分析窗口。`,
-    );
-  }
-
-  const analysisHistory = history.slice(0, requestedWindow);
-  const bundle = generateLlmCandidateBundle(parsed, analysisHistory);
-  return submitToRust(parsed, analysisHistory, bundle);
+  const previewHistory = buildPreviewDraws(
+    effectiveParsed.lotteryType,
+    Math.max(220, requestedWindow),
+  ).slice(0, requestedWindow);
+  const bundle = generateLlmCandidateBundle(effectiveParsed, previewHistory);
+  return { parsed: effectiveParsed, history: previewHistory, bundle };
 }
 
 function drawDtoToRecord(draw: DrawDto): DrawRecord | null {
@@ -461,13 +909,13 @@ function summarizeProfile(profile: Record<number, FrequencyEntry>) {
   };
 }
 
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
 function drawRecordNumbers(draw: DrawRecord): Record<string, number[]> {
   if (draw.lotteryType === "ssq") {
     return { red: draw.red ?? [], blue: draw.blue ?? [] };
   }
   return { front: draw.front ?? [], back: draw.back ?? [] };
-}
-
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
 }

@@ -1,10 +1,6 @@
 /**
- * AI settings page — LLM provider / base URL / model / API key.
- *
- * The API key is a write-only field from the UI's perspective; we
- * never read it back (Rust returns `has_api_key` as a boolean). Users
- * can re-enter a key to update, or leave the field empty to keep the
- * current one.
+ * Settings page — Cloudflare Cloud Sync, General AI Settings, and collapsible
+ * Advanced Configuration (World Cup stage overrides & expert Role Prompts).
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -12,6 +8,7 @@ import {
   BrainCircuit,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   Cloud,
   KeyRound,
   Link2Off,
@@ -25,6 +22,7 @@ import {
 import type { Dispatch, SetStateAction } from "react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import {
   cloudConnect,
@@ -37,22 +35,52 @@ import {
   testLlmConnection,
   type AiSettings,
   type AiSettingsInput,
-  type LlmProfileSettings,
   type LlmConnectionTest,
+  type LlmProfileSettings,
 } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { PromptsPage } from "@/pages/PromptsPage";
 
-const PROVIDER_PRESETS: { value: string; label: string; baseUrl: string; model: string }[] = [
-  { value: "openai", label: "OpenAI Compatible", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-  { value: "anthropic", label: "Anthropic", baseUrl: "https://api.anthropic.com", model: "claude-sonnet-4-20250514" },
-  { value: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-  { value: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "anthropic/claude-3.5-sonnet" },
-  { value: "lmstudio", label: "LM Studio", baseUrl: "http://127.0.0.1:1234/v1", model: "local-model" },
+const PROVIDER_PRESETS: {
+  value: string;
+  label: string;
+  baseUrl: string;
+  model: string;
+}[] = [
+  {
+    value: "openai",
+    label: "OpenAI Compatible",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o-mini",
+  },
+  {
+    value: "anthropic",
+    label: "Anthropic",
+    baseUrl: "https://api.anthropic.com",
+    model: "claude-sonnet-4-20250514",
+  },
+  {
+    value: "deepseek",
+    label: "DeepSeek",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+  },
+  {
+    value: "openrouter",
+    label: "OpenRouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    model: "anthropic/claude-3.5-sonnet",
+  },
+  {
+    value: "lmstudio",
+    label: "LM Studio",
+    baseUrl: "http://127.0.0.1:1234/v1",
+    model: "local-model",
+  },
   { value: "custom", label: "Custom", baseUrl: "", model: "" },
 ];
 
-const FIELD_CLASS = "rounded-md border border-border bg-background px-2 py-1.5";
+const FIELD_CLASS = "rounded-md border border-border bg-background px-2.5 py-1.5 text-sm";
 
 type LlmFormState = {
   provider: string;
@@ -61,7 +89,10 @@ type LlmFormState = {
   apiKey: string;
 };
 
-type WorldCupProfileKey = "worldcupResearch" | "worldcupPrediction" | "worldcupBudget";
+type WorldCupProfileKey =
+  | "worldcupResearch"
+  | "worldcupPrediction"
+  | "worldcupBudget";
 
 type ProfileModelState = Record<WorldCupProfileKey, string[]>;
 type ProfileMenuState = Record<WorldCupProfileKey, boolean>;
@@ -105,13 +136,20 @@ const WORLD_CUP_PROFILE_META: Array<{
 ];
 
 export function SettingsPage(): JSX.Element {
+  const [searchParams] = useSearchParams();
+  const initialPromptsOpen = searchParams.get("section") === "prompts";
+
   const queryClient = useQueryClient();
   const settingsQuery = useQuery({
     queryKey: ["ai-settings"],
     queryFn: () => getAiSettings(),
+    retry: 0,
   });
+
   const [form, setForm] = useState<LlmFormState>(DEFAULT_FORM);
-  const [worldCupForms, setWorldCupForms] = useState<Record<WorldCupProfileKey, LlmFormState>>({
+  const [worldCupForms, setWorldCupForms] = useState<
+    Record<WorldCupProfileKey, LlmFormState>
+  >({
     worldcupResearch: DEFAULT_FORM,
     worldcupPrediction: DEFAULT_FORM,
     worldcupBudget: DEFAULT_FORM,
@@ -129,9 +167,12 @@ export function SettingsPage(): JSX.Element {
     worldcupPrediction: false,
     worldcupBudget: false,
   });
-  const [connectionResult, setConnectionResult] = useState<LlmConnectionTest | null>(null);
+  const [connectionResult, setConnectionResult] =
+    useState<LlmConnectionTest | null>(null);
   const [profileConnectionResult, setProfileConnectionResult] =
     useState<ProfileConnectionState>({});
+  const [worldCupOpen, setWorldCupOpen] = useState(false);
+  const [promptsOpen, setPromptsOpen] = useState(initialPromptsOpen);
 
   useEffect(() => {
     if (settingsQuery.data) {
@@ -143,9 +184,18 @@ export function SettingsPage(): JSX.Element {
         apiKey: "",
       }));
       setWorldCupForms({
-        worldcupResearch: profileToForm(settingsQuery.data.worldcup_research, formFromSettings(settingsQuery.data)),
-        worldcupPrediction: profileToForm(settingsQuery.data.worldcup_prediction, formFromSettings(settingsQuery.data)),
-        worldcupBudget: profileToForm(settingsQuery.data.worldcup_budget, formFromSettings(settingsQuery.data)),
+        worldcupResearch: profileToForm(
+          settingsQuery.data.worldcup_research,
+          formFromSettings(settingsQuery.data),
+        ),
+        worldcupPrediction: profileToForm(
+          settingsQuery.data.worldcup_prediction,
+          formFromSettings(settingsQuery.data),
+        ),
+        worldcupBudget: profileToForm(
+          settingsQuery.data.worldcup_budget,
+          formFromSettings(settingsQuery.data),
+        ),
       });
     }
   }, [settingsQuery.data]);
@@ -228,8 +278,14 @@ export function SettingsPage(): JSX.Element {
     onSuccess: ({ settings, modelList, profileKey }) => {
       applySettings(settings);
       setProfileModels((prev) => ({ ...prev, [profileKey]: modelList.models }));
-      setProfileMenuOpen((prev) => ({ ...prev, [profileKey]: modelList.models.length > 0 }));
-      setProfileConnectionResult((prev) => ({ ...prev, [profileKey]: undefined }));
+      setProfileMenuOpen((prev) => ({
+        ...prev,
+        [profileKey]: modelList.models.length > 0,
+      }));
+      setProfileConnectionResult((prev) => ({
+        ...prev,
+        [profileKey]: undefined,
+      }));
       if (!worldCupForms[profileKey].model.trim() && modelList.models.length > 0) {
         setWorldCupForms((prev) => ({
           ...prev,
@@ -272,59 +328,28 @@ export function SettingsPage(): JSX.Element {
     connectionPending: connectionMutation.isPending,
   });
 
-  const [settingsSubTab, setSettingsSubTab] = useState<"main" | "prompts">("main");
-
   return (
-    <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-card p-1 shadow-sm">
-        <button
-          type="button"
-          onClick={() => setSettingsSubTab("main")}
-          className={cn(
-            "min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm",
-            settingsSubTab === "main"
-              ? "bg-primary text-primary-foreground shadow-sm"
-              : "text-muted-foreground hover:bg-secondary",
-          )}
-        >
-          云端同步与模型设置
-        </button>
-        <button
-          type="button"
-          onClick={() => setSettingsSubTab("prompts")}
-          className={cn(
-            "min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm",
-            settingsSubTab === "prompts"
-              ? "bg-primary text-primary-foreground shadow-sm"
-              : "text-muted-foreground hover:bg-secondary",
-          )}
-        >
-          角色提示词编辑
-        </button>
-      </div>
+    <div className="space-y-4">
+      {/* 1. Cloudflare 云端同步卡 */}
+      <CloudBridgeCard />
 
-      {settingsSubTab === "prompts" ? (
-        <PromptsPage />
-      ) : (
-        <>
-          <CloudBridgeCard />
-
-          <header>
-            <h2 className="text-xl font-semibold tracking-tight">本地大模型设置</h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              用于双色球/大乐透本地解释与世界杯模块。密钥仅保存在本机，不通过前端回显。
-            </p>
-          </header>
-
+      {/* 2. 通用大模型设置卡 */}
       <form
-        className="space-y-4 rounded-lg border border-border bg-card/70 p-5"
+        className="space-y-4 rounded-xl border border-border bg-card p-4 shadow-sm"
         onSubmit={(event) => {
           event.preventDefault();
           saveMutation.mutate(buildInput());
         }}
       >
-        <div className="grid gap-4 md:grid-cols-2">
-          <label className="flex flex-col gap-1 text-sm">
+        <div>
+          <h2 className="text-base font-semibold">通用 AI 模型设置</h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            用于双色球、大乐透与世界杯分析，密钥仅保存于本机。
+          </p>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-2">
+          <label className="flex flex-col gap-1 text-xs font-medium">
             <span className="text-muted-foreground">模型服务</span>
             <select
               value={form.provider}
@@ -338,7 +363,7 @@ export function SettingsPage(): JSX.Element {
               ))}
             </select>
           </label>
-          <label className="flex flex-col gap-1 text-sm">
+          <label className="flex flex-col gap-1 text-xs font-medium">
             <span className="text-muted-foreground">接口地址</span>
             <input
               value={form.baseUrl}
@@ -348,8 +373,8 @@ export function SettingsPage(): JSX.Element {
               className={FIELD_CLASS}
             />
           </label>
-          <div className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">模型</span>
+          <div className="flex flex-col gap-1 text-xs font-medium">
+            <span className="text-muted-foreground">模型名称</span>
             <div className="flex gap-2">
               <div className="relative min-w-0 flex-1">
                 <input
@@ -381,7 +406,7 @@ export function SettingsPage(): JSX.Element {
                         key={model}
                         type="button"
                         className={cn(
-                          "block w-full truncate px-3 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground",
+                          "block w-full truncate px-3 py-2 text-left text-xs hover:bg-accent hover:text-accent-foreground",
                           model === form.model && "bg-accent text-accent-foreground",
                         )}
                         onMouseDown={(event) => event.preventDefault()}
@@ -401,24 +426,20 @@ export function SettingsPage(): JSX.Element {
                 type="button"
                 onClick={() => modelsMutation.mutate()}
                 disabled={busy || form.baseUrl.trim().length === 0}
-                className={cn(
-                  "inline-flex shrink-0 items-center gap-2 rounded-md border border-border px-3 py-1.5",
-                  "hover:bg-accent hover:text-accent-foreground transition-colors",
-                  "disabled:opacity-60 disabled:cursor-not-allowed",
-                )}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-accent disabled:opacity-60"
               >
-                <ListChecks className="h-4 w-4" aria-hidden />
+                <ListChecks className="h-3.5 w-3.5" aria-hidden />
                 获取模型
               </button>
             </div>
             {availableModels.length > 0 && (
-              <span className="text-xs text-muted-foreground">
+              <span className="text-[11px] text-muted-foreground">
                 已获取 {availableModels.length} 个模型
               </span>
             )}
           </div>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground flex items-center gap-1">
+          <label className="flex flex-col gap-1 text-xs font-medium">
+            <span className="flex items-center gap-1 text-muted-foreground">
               <KeyRound className="h-3 w-3" aria-hidden /> 接口密钥
             </span>
             <input
@@ -437,46 +458,6 @@ export function SettingsPage(): JSX.Element {
           </label>
         </div>
 
-        <section className="space-y-3 border-t border-border pt-4">
-          <div>
-            <h3 className="text-base font-semibold">世界杯智能模型</h3>
-            <p className="mt-1 text-xs text-muted-foreground">
-              三个流程可以使用不同服务商、接口地址和模型；密钥留空时沿用上方通用密钥。
-            </p>
-          </div>
-          <div className="grid gap-3 xl:grid-cols-3">
-            {WORLD_CUP_PROFILE_META.map((profile) => (
-              <WorldCupProfileCard
-                key={profile.key}
-                meta={profile}
-                value={worldCupForms[profile.key]}
-                saved={settingsQuery.data?.[profileToSettingsField(profile.key)]}
-                models={profileModels[profile.key]}
-                menuOpen={profileMenuOpen[profile.key]}
-                connectionResult={profileConnectionResult[profile.key]}
-                busy={busy}
-                onChange={(next) =>
-                  setWorldCupForms((prev) => ({
-                    ...prev,
-                    [profile.key]: next,
-                  }))
-                }
-                onProviderChange={(provider) =>
-                  setWorldCupForms((prev) => ({
-                    ...prev,
-                    [profile.key]: providerChangedState(provider, prev[profile.key]),
-                  }))
-                }
-                onMenuOpenChange={(open) =>
-                  setProfileMenuOpen((prev) => ({ ...prev, [profile.key]: open }))
-                }
-                onFetchModels={() => profileModelsMutation.mutate(profile)}
-                onTestConnection={() => profileConnectionMutation.mutate(profile)}
-              />
-            ))}
-          </div>
-        </section>
-
         {connectionResult && (
           <p
             className={cn(
@@ -490,60 +471,158 @@ export function SettingsPage(): JSX.Element {
         )}
 
         {actionError && (
-          <p className="text-sm text-destructive">
+          <p className="text-xs text-destructive">
             操作失败：{errorMessage(actionError)}
           </p>
         )}
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="text-xs text-muted-foreground">{statusText}</div>
-          <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+          <div className="text-[11px] text-muted-foreground">{statusText}</div>
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => connectionMutation.mutate()}
-              disabled={busy || form.baseUrl.trim().length === 0 || form.model.trim().length === 0}
-              className={cn(
-                "inline-flex items-center gap-2 rounded-md border border-border px-4 py-2 text-sm",
-                "hover:bg-accent hover:text-accent-foreground transition-colors",
-                "disabled:opacity-60 disabled:cursor-not-allowed",
-              )}
+              disabled={
+                busy ||
+                form.baseUrl.trim().length === 0 ||
+                form.model.trim().length === 0
+              }
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium hover:bg-accent disabled:opacity-50"
             >
               {connectionMutation.isPending ? (
-                <RefreshCw className="h-4 w-4 animate-spin" aria-hidden />
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden />
               ) : (
-                <Wifi className="h-4 w-4" aria-hidden />
+                <Wifi className="h-3.5 w-3.5" aria-hidden />
               )}
               测试连接
             </button>
             <button
               type="submit"
               disabled={busy}
-              className={cn(
-                "inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground",
-                "hover:bg-primary/90 transition-colors",
-                busy && "opacity-60 cursor-wait",
-              )}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-60"
             >
-              <Save className="h-4 w-4" aria-hidden />
-              保存
+              <Save className="h-3.5 w-3.5" aria-hidden />
+              保存设置
             </button>
           </div>
         </div>
       </form>
-        </>
-      )}
+
+      {/* 3. 高级实验配置折叠手风琴 */}
+      <section className="space-y-2.5">
+        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+          <button
+            type="button"
+            onClick={() => setWorldCupOpen((v) => !v)}
+            aria-expanded={worldCupOpen}
+            className="flex w-full items-center justify-between px-4 py-3 text-left"
+          >
+            <div>
+              <div className="text-sm font-semibold">世界杯分场景独立模型</div>
+              <div className="text-[11px] text-muted-foreground">
+                默认跟随上方通用模型，按需展开单独配置
+              </div>
+            </div>
+            {worldCupOpen ? (
+              <ChevronUp className="h-4 w-4 text-muted-foreground" aria-hidden />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden />
+            )}
+          </button>
+
+          {worldCupOpen && (
+            <div className="space-y-3 border-t border-border p-4">
+              <div className="grid gap-3 xl:grid-cols-3">
+                {WORLD_CUP_PROFILE_META.map((profile) => (
+                  <WorldCupProfileCard
+                    key={profile.key}
+                    meta={profile}
+                    value={worldCupForms[profile.key]}
+                    saved={settingsQuery.data?.[profileToSettingsField(profile.key)]}
+                    models={profileModels[profile.key]}
+                    menuOpen={profileMenuOpen[profile.key]}
+                    connectionResult={profileConnectionResult[profile.key]}
+                    busy={busy}
+                    onChange={(next) =>
+                      setWorldCupForms((prev) => ({
+                        ...prev,
+                        [profile.key]: next,
+                      }))
+                    }
+                    onProviderChange={(provider) =>
+                      setWorldCupForms((prev) => ({
+                        ...prev,
+                        [profile.key]: providerChangedState(
+                          provider,
+                          prev[profile.key],
+                        ),
+                      }))
+                    }
+                    onMenuOpenChange={(open) =>
+                      setProfileMenuOpen((prev) => ({
+                        ...prev,
+                        [profile.key]: open,
+                      }))
+                    }
+                    onFetchModels={() => profileModelsMutation.mutate(profile)}
+                    onTestConnection={() => profileConnectionMutation.mutate(profile)}
+                  />
+                ))}
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => saveMutation.mutate(buildInput())}
+                className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg bg-primary text-xs font-semibold text-primary-foreground"
+              >
+                <Save className="h-3.5 w-3.5" aria-hidden />
+                保存分场景模型配置
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+          <button
+            type="button"
+            onClick={() => setPromptsOpen((v) => !v)}
+            aria-expanded={promptsOpen}
+            className="flex w-full items-center justify-between px-4 py-3 text-left"
+          >
+            <div>
+              <div className="text-sm font-semibold">AI 选号角色提示词</div>
+              <div className="text-[11px] text-muted-foreground">
+                自定义选号总控 / 彩票专家 / 数学专家 / 建模师提示词
+              </div>
+            </div>
+            {promptsOpen ? (
+              <ChevronUp className="h-4 w-4 text-muted-foreground" aria-hidden />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden />
+            )}
+          </button>
+
+          {promptsOpen && (
+            <div className="border-t border-border p-4">
+              <PromptsPage embedded />
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 }
 
 function handleProviderChange(
   value: string,
-  setForm: Dispatch<SetStateAction<{
-    provider: string;
-    baseUrl: string;
-    model: string;
-    apiKey: string;
-  }>>,
+  setForm: Dispatch<
+    SetStateAction<{
+      provider: string;
+      baseUrl: string;
+      model: string;
+      apiKey: string;
+    }>
+  >,
 ) {
   setForm((prev) => providerChangedState(value, prev));
 }
@@ -564,15 +643,17 @@ function WorldCupProfileCard(props: {
 }): JSX.Element {
   const Icon = props.meta.icon;
   return (
-    <section className="rounded-md border border-border bg-background p-3">
+    <section className="rounded-lg border border-border bg-background p-3">
       <div className="mb-3 flex items-start gap-2">
         <Icon className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
         <div className="min-w-0">
-          <h4 className="font-medium leading-5">{props.meta.title}</h4>
-          <p className="mt-0.5 text-xs text-muted-foreground">{props.meta.description}</p>
+          <h4 className="text-sm font-medium leading-5">{props.meta.title}</h4>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            {props.meta.description}
+          </p>
         </div>
       </div>
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         <label className="flex flex-col gap-1 text-xs">
           <span className="text-muted-foreground">服务商</span>
           <select
@@ -591,7 +672,9 @@ function WorldCupProfileCard(props: {
           <span className="text-muted-foreground">接口地址</span>
           <input
             value={props.value.baseUrl}
-            onChange={(event) => props.onChange({ ...props.value, baseUrl: event.target.value })}
+            onChange={(event) =>
+              props.onChange({ ...props.value, baseUrl: event.target.value })
+            }
             className={cn(FIELD_CLASS, "w-full")}
           />
         </label>
@@ -612,7 +695,9 @@ function WorldCupProfileCard(props: {
           <input
             type="password"
             value={props.value.apiKey}
-            onChange={(event) => props.onChange({ ...props.value, apiKey: event.target.value })}
+            onChange={(event) =>
+              props.onChange({ ...props.value, apiKey: event.target.value })
+            }
             placeholder={profileKeyPlaceholder(props.saved)}
             className={cn(FIELD_CLASS, "w-full")}
           />
@@ -627,14 +712,14 @@ function WorldCupProfileCard(props: {
             {props.connectionResult.message}
           </p>
         ) : null}
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
             onClick={props.onFetchModels}
             disabled={props.busy || props.value.baseUrl.trim().length === 0}
-            className="inline-flex items-center justify-center gap-2 rounded-md border border-border px-3 py-2 text-sm hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-accent disabled:opacity-50"
           >
-            <ListChecks className="h-4 w-4" aria-hidden />
+            <ListChecks className="h-3.5 w-3.5" aria-hidden />
             获取模型
           </button>
           <button
@@ -645,9 +730,9 @@ function WorldCupProfileCard(props: {
               props.value.baseUrl.trim().length === 0 ||
               props.value.model.trim().length === 0
             }
-            className="inline-flex items-center justify-center gap-2 rounded-md border border-border px-3 py-2 text-sm hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-accent disabled:opacity-50"
           >
-            <Wifi className="h-4 w-4" aria-hidden />
+            <Wifi className="h-3.5 w-3.5" aria-hidden />
             测试
           </button>
         </div>
@@ -694,7 +779,7 @@ function ModelPicker(props: {
               key={model}
               type="button"
               className={cn(
-                "block w-full truncate px-3 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground",
+                "block w-full truncate px-3 py-2 text-left text-xs hover:bg-accent hover:text-accent-foreground",
                 model === props.value && "bg-accent text-accent-foreground",
               )}
               onMouseDown={(event) => event.preventDefault()}
@@ -739,7 +824,10 @@ function formFromSettings(settings: AiSettings): LlmFormState {
   };
 }
 
-function profileToForm(profile: LlmProfileSettings, fallback: LlmFormState): LlmFormState {
+function profileToForm(
+  profile: LlmProfileSettings,
+  fallback: LlmFormState,
+): LlmFormState {
   return {
     provider: profile.provider ?? fallback.provider,
     baseUrl: profile.base_url ?? fallback.baseUrl,
@@ -799,10 +887,12 @@ function CloudBridgeCard(): JSX.Element {
   const statusQuery = useQuery({
     queryKey: ["cloud", "status"],
     queryFn: cloudGetStatus,
+    retry: 0,
   });
 
   const [baseUrl, setBaseUrl] = useState("https://happy-eight-pocket-pages.pages.dev");
   const [credential, setCredential] = useState("");
+  const [editingConn, setEditingConn] = useState(false);
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
@@ -815,6 +905,7 @@ function CloudBridgeCard(): JSX.Element {
     mutationFn: () => cloudConnect({ base_url: baseUrl, credential }),
     onSuccess: (st) => {
       setCredential("");
+      setEditingConn(false);
       setNotice("已成功绑定云端 D1 账本并完成首次双向同步！");
       queryClient.setQueryData(["cloud", "status"], st);
       queryClient.invalidateQueries({ queryKey: ["kl8"] });
@@ -846,105 +937,122 @@ function CloudBridgeCard(): JSX.Element {
   });
 
   const connected = Boolean(statusQuery.data?.connected);
+  const showInputs = !connected || editingConn;
 
   return (
-    <section className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
+    <section className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-sm">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h2 className="flex items-center gap-2 text-lg font-semibold">
-            <Cloud className="h-5 w-5 text-primary" aria-hidden />
-            Cloudflare 云端账本与 AI 引擎同步
+          <h2 className="flex items-center gap-1.5 text-base font-semibold">
+            <Cloud className="h-4 w-4 text-primary" aria-hidden />
+            Cloudflare 云端账本与 AI 同步
           </h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            绑定后，快乐8选号、竞彩足球方案及云端 AI 三档预测自动与原网页端 D1 数据库双向互通。
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {connected
+              ? statusQuery.data?.last_sync_at
+                ? `已连接 · 最近同步 ${statusQuery.data.last_sync_at}`
+                : "已连接云端 D1 数据库与 AI 队列"
+              : "未绑定时全部功能可在本地 SQLite 独立运行"}
           </p>
         </div>
         <span
           className={cn(
-            "shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold",
+            "shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
             connected
               ? "bg-emerald-100 text-emerald-900"
               : "bg-secondary text-muted-foreground",
           )}
         >
-          {connected ? "已连接" : "纯本地模式"}
+          {connected ? "已连接" : "纯本地"}
         </span>
       </div>
 
-      <p className="rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
-        {statusQuery.data?.message ?? "读取连接状态…"}
-        {statusQuery.data?.last_sync_at
-          ? ` · 最近同步：${statusQuery.data.last_sync_at}`
-          : ""}
-      </p>
-
-      <div className="grid gap-3 md:grid-cols-2">
-        <label className="flex flex-col gap-1 text-xs font-medium">
-          <span className="text-muted-foreground">云端服务地址</span>
-          <input
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder="https://happy-eight-pocket-pages.pages.dev"
-            className={FIELD_CLASS}
-          />
-        </label>
-        <label className="flex flex-col gap-1 text-xs font-medium">
-          <span className="text-muted-foreground">
-            一次性启用链接 / 64位设备凭证
-          </span>
-          <input
-            type="password"
-            value={credential}
-            onChange={(e) => setCredential(e.target.value)}
-            placeholder={
-              connected
-                ? "已绑定长期设备凭证（如需更换可重新粘贴）"
-                : "粘贴 https://.../activate#... 或 64 位令牌"
-            }
-            className={FIELD_CLASS}
-          />
-        </label>
-      </div>
-
-      {notice && (
-        <p className="text-xs font-medium text-primary">{notice}</p>
+      {showInputs && (
+        <div className="grid gap-3 md:grid-cols-2">
+          <label className="flex flex-col gap-1 text-xs font-medium">
+            <span className="text-muted-foreground">云端服务地址</span>
+            <input
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+              placeholder="https://happy-eight-pocket-pages.pages.dev"
+              className={FIELD_CLASS}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-medium">
+            <span className="text-muted-foreground">
+              一次性启用链接 / 64位设备凭证
+            </span>
+            <input
+              type="password"
+              value={credential}
+              onChange={(e) => setCredential(e.target.value)}
+              placeholder={
+                connected
+                  ? "已绑定设备凭证（留空不变）"
+                  : "粘贴 https://.../activate#... 或 64 位令牌"
+              }
+              className={FIELD_CLASS}
+            />
+          </label>
+        </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      {notice && <p className="text-xs font-medium text-primary">{notice}</p>}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
         {connected && (
-          <>
-            <button
-              type="button"
-              onClick={() => disconnectMutation.mutate()}
-              disabled={disconnectMutation.isPending}
-              className="inline-flex items-center gap-1.5 rounded-md border border-destructive/40 px-3 py-2 text-xs font-medium text-destructive"
-            >
-              <Link2Off className="h-3.5 w-3.5" aria-hidden />
-              断开云端
-            </button>
-            <button
-              type="button"
-              onClick={() => syncMutation.mutate()}
-              disabled={syncMutation.isPending}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary px-3.5 py-2 text-xs font-semibold"
-            >
-              <RefreshCw
-                className={cn("h-3.5 w-3.5", syncMutation.isPending && "animate-spin")}
-                aria-hidden
-              />
-              {syncMutation.isPending ? "双向同步中…" : "立即双向同步"}
-            </button>
-          </>
+          <button
+            type="button"
+            onClick={() => setEditingConn((v) => !v)}
+            className="text-xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            {editingConn ? "收起配置" : "修改连接配置"}
+          </button>
         )}
-        <button
-          type="button"
-          onClick={() => connectMutation.mutate()}
-          disabled={connectMutation.isPending || !credential.trim()}
-          className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-50"
-        >
-          <Cloud className="h-3.5 w-3.5" aria-hidden />
-          {connectMutation.isPending ? "验证并同步中…" : "绑定并同步云端"}
-        </button>
+
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {connected && (
+            <>
+              <button
+                type="button"
+                onClick={() => disconnectMutation.mutate()}
+                disabled={disconnectMutation.isPending}
+                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-destructive/40 px-3 text-xs font-medium text-destructive"
+              >
+                <Link2Off className="h-3.5 w-3.5" aria-hidden />
+                断开
+              </button>
+              <button
+                type="button"
+                onClick={() => syncMutation.mutate()}
+                disabled={syncMutation.isPending}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground"
+              >
+                <RefreshCw
+                  className={cn("h-3.5 w-3.5", syncMutation.isPending && "animate-spin")}
+                  aria-hidden
+                />
+                {syncMutation.isPending ? "同步中…" : "立即双向同步"}
+              </button>
+            </>
+          )}
+          {showInputs && (
+            <button
+              type="button"
+              onClick={() => connectMutation.mutate()}
+              disabled={connectMutation.isPending || !credential.trim()}
+              className={cn(
+                "inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-4 text-xs font-semibold disabled:opacity-50",
+                connected
+                  ? "border border-border bg-secondary text-foreground"
+                  : "bg-primary text-primary-foreground",
+              )}
+            >
+              <Cloud className="h-3.5 w-3.5" aria-hidden />
+              {connectMutation.isPending ? "验证中…" : "绑定并同步云端"}
+            </button>
+          )}
+        </div>
       </div>
     </section>
   );

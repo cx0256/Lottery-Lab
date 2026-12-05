@@ -11,6 +11,32 @@ import { invoke } from "@tauri-apps/api/core";
 
 import type { LotteryType } from "@/domain/lotteryRules";
 
+function hasTauriHost(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+const PREVIEW_KL8_KEY = "lottery-lab.preview.kl8-v1";
+const PREVIEW_JC_KEY = "lottery-lab.preview.jc-v1";
+const PREVIEW_RECS_KEY = "lottery-lab.preview.recs-v1";
+
+function readPreviewJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writePreviewJson<T>(key: string, value: T): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota errors in preview mode.
+  }
+}
+
 export interface SourceAttempt {
   source_name: string;
   source_url: string | null;
@@ -403,24 +429,67 @@ export function listSyncRuns(limit?: number): Promise<SyncRunDto[]> {
 export function createRecommendation(
   input: RecommendationInputPayload,
 ): Promise<RecommendationOutput> {
+  if (!hasTauriHost()) {
+    const store = readPreviewJson<RecommendationDto[]>(PREVIEW_RECS_KEY, []);
+    const nextId = store.reduce((max, item) => Math.max(max, item.id), 0) + 1;
+    const item: RecommendationOutput = {
+      id: nextId,
+      lottery_type: input.lottery_type,
+      target_issue: input.target_issue,
+      user_request: input.user_request,
+      parsed_request: input.parsed_request,
+      recommended_numbers: input.recommended_numbers,
+      stake_amount: input.stake_amount,
+      heuristic_score: input.heuristic_score,
+      rules_version: input.rules_version,
+      ticket_text: input.ticket_text,
+      analysis: {
+        source_mode: "offline",
+        model: null,
+        markdown:
+          "当前为浏览器预览模式，方案已存入本机预览账本。\n\n安装 Android APK 后会自动连接本地 SQLite 与配置的大模型解读。",
+        sections: {},
+        prompt_roles: [],
+        error: null,
+      },
+      candidate_snapshot: input.candidate_snapshot,
+      created_at: new Date().toISOString(),
+    };
+    writePreviewJson(PREVIEW_RECS_KEY, [item, ...store]);
+    return Promise.resolve(item);
+  }
   return invoke<RecommendationOutput>("create_recommendation", { input });
 }
 
 export function listRecommendations(
   limit?: number,
 ): Promise<RecommendationDto[]> {
+  if (!hasTauriHost()) {
+    const store = readPreviewJson<RecommendationDto[]>(PREVIEW_RECS_KEY, []);
+    return Promise.resolve(typeof limit === "number" ? store.slice(0, limit) : store);
+  }
   return invoke<RecommendationDto[]>("list_recommendations", { limit });
 }
 
 export function deleteRecommendations(ids: number[]): Promise<number> {
+  if (!hasTauriHost()) {
+    const store = readPreviewJson<RecommendationDto[]>(PREVIEW_RECS_KEY, []);
+    const idSet = new Set(ids);
+    const next = store.filter((item) => !idSet.has(item.id));
+    writePreviewJson(PREVIEW_RECS_KEY, next);
+    return Promise.resolve(store.length - next.length);
+  }
   return invoke<number>("delete_recommendations", { ids });
 }
 
 export function reviewPending(): Promise<number> {
+  if (!hasTauriHost()) return Promise.resolve(0);
   return invoke<number>("review_pending");
 }
 
 export function listReviews(limit?: number): Promise<ReviewDto[]> {
+  if (!hasTauriHost()) return Promise.resolve([]);
+  void limit;
   return invoke<ReviewDto[]>("list_reviews", { limit });
 }
 
@@ -658,14 +727,48 @@ export function kl8SyncDraws(limit?: number): Promise<number> {
 }
 
 export function kl8GetLedger(): Promise<Kl8LedgerDto> {
+  if (!hasTauriHost()) {
+    return Promise.resolve(
+      readPreviewJson<Kl8LedgerDto>(PREVIEW_KL8_KEY, {
+        bets: [],
+        draws: {},
+        cloud_connected: false,
+        last_sync_at: null,
+      }),
+    );
+  }
   return invoke<Kl8LedgerDto>("kl8_get_ledger");
 }
 
 export function kl8SaveBet(bet: Kl8BetDto): Promise<Kl8BetDto> {
+  if (!hasTauriHost()) {
+    const ledger = readPreviewJson<Kl8LedgerDto>(PREVIEW_KL8_KEY, {
+      bets: [],
+      draws: {},
+      cloud_connected: false,
+      last_sync_at: null,
+    });
+    const saved: Kl8BetDto = { ...bet, synced: false };
+    const nextBets = [saved, ...ledger.bets.filter((item) => item.id !== saved.id)];
+    writePreviewJson(PREVIEW_KL8_KEY, { ...ledger, bets: nextBets });
+    return Promise.resolve(saved);
+  }
   return invoke<Kl8BetDto>("kl8_save_bet", { bet });
 }
 
 export function kl8DeleteBets(ids: string[]): Promise<number> {
+  if (!hasTauriHost()) {
+    const ledger = readPreviewJson<Kl8LedgerDto>(PREVIEW_KL8_KEY, {
+      bets: [],
+      draws: {},
+      cloud_connected: false,
+      last_sync_at: null,
+    });
+    const idSet = new Set(ids);
+    const nextBets = ledger.bets.filter((item) => !idSet.has(item.id));
+    writePreviewJson(PREVIEW_KL8_KEY, { ...ledger, bets: nextBets });
+    return Promise.resolve(ledger.bets.length - nextBets.length);
+  }
   return invoke<number>("kl8_delete_bets", { ids });
 }
 
@@ -674,6 +777,29 @@ export function kl8SaveManualDraw(input: {
   numbers: number[];
   top?: number | null;
 }): Promise<Kl8DrawDto> {
+  if (!hasTauriHost()) {
+    const ledger = readPreviewJson<Kl8LedgerDto>(PREVIEW_KL8_KEY, {
+      bets: [],
+      draws: {},
+      cloud_connected: false,
+      last_sync_at: null,
+    });
+    const draw: Kl8DrawDto = {
+      issue: input.issue,
+      date: new Date().toISOString().slice(0, 10),
+      numbers: [...input.numbers].sort((a, b) => a - b),
+      top: input.top ?? 5_000_000,
+      awards: {},
+      awards_confirmed: true,
+      manual: true,
+      source: "手动录入",
+    };
+    writePreviewJson(PREVIEW_KL8_KEY, {
+      ...ledger,
+      draws: { ...ledger.draws, [draw.issue]: draw },
+    });
+    return Promise.resolve(draw);
+  }
   return invoke<Kl8DrawDto>("kl8_save_manual_draw", { input });
 }
 
@@ -682,10 +808,29 @@ export function jcFetchFeed(): Promise<Record<string, unknown>> {
 }
 
 export function jcGetLedger(): Promise<JcLedgerDto> {
+  if (!hasTauriHost()) {
+    return Promise.resolve(
+      readPreviewJson<JcLedgerDto>(PREVIEW_JC_KEY, {
+        plans: [],
+        results: {},
+        cloud_connected: false,
+      }),
+    );
+  }
   return invoke<JcLedgerDto>("jc_get_ledger");
 }
 
 export function jcSavePlan(plan: JcPlanDto): Promise<JcPlanDto> {
+  if (!hasTauriHost()) {
+    const ledger = readPreviewJson<JcLedgerDto>(PREVIEW_JC_KEY, {
+      plans: [],
+      results: {},
+      cloud_connected: false,
+    });
+    const nextPlans = [plan, ...ledger.plans.filter((item) => item.id !== plan.id)];
+    writePreviewJson(PREVIEW_JC_KEY, { ...ledger, plans: nextPlans });
+    return Promise.resolve(plan);
+  }
   return invoke<JcPlanDto>("jc_save_plan", { plan });
 }
 
@@ -694,14 +839,51 @@ export function jcConfirmTicket(input: {
   prices: number[];
   multiple: number;
 }): Promise<JcPlanDto> {
+  if (!hasTauriHost()) {
+    const ledger = readPreviewJson<JcLedgerDto>(PREVIEW_JC_KEY, {
+      plans: [],
+      results: {},
+      cloud_connected: false,
+    });
+    const existing = ledger.plans.find((p) => p.id === input.id);
+    if (!existing) throw new Error("未找到方案");
+    const updated: JcPlanDto = {
+      ...existing,
+      ticket: {
+        legs: existing.legs.map((leg, i) => ({
+          ...leg,
+          sp: input.prices[i] ?? leg.sp,
+        })),
+        multiple: input.multiple,
+        confirmedAt: Date.now(),
+      },
+    };
+    writePreviewJson(PREVIEW_JC_KEY, {
+      ...ledger,
+      plans: ledger.plans.map((p) => (p.id === updated.id ? updated : p)),
+    });
+    return Promise.resolve(updated);
+  }
   return invoke<JcPlanDto>("jc_confirm_ticket", { input });
 }
 
 export function jcDeletePlan(id: string): Promise<boolean> {
+  if (!hasTauriHost()) {
+    const ledger = readPreviewJson<JcLedgerDto>(PREVIEW_JC_KEY, {
+      plans: [],
+      results: {},
+      cloud_connected: false,
+    });
+    const nextPlans = ledger.plans.filter((p) => p.id !== id);
+    writePreviewJson(PREVIEW_JC_KEY, { ...ledger, plans: nextPlans });
+    return Promise.resolve(nextPlans.length < ledger.plans.length);
+  }
   return invoke<boolean>("jc_delete_plan", { id });
 }
 
 export function jcSyncResults(dates: string[]): Promise<number> {
+  if (!hasTauriHost()) return Promise.resolve(0);
+  void dates;
   return invoke<number>("jc_sync_results", { dates });
 }
 
@@ -710,6 +892,30 @@ export function jcSaveManualResult(input: {
   full_score: string;
   half_score?: string | null;
 }): Promise<JcResultDto> {
+  if (!hasTauriHost()) {
+    const [homeStr, awayStr] = input.full_score.split(/[:：-]/);
+    const home = Number(homeStr);
+    const away = Number(awayStr);
+    const ledger = readPreviewJson<JcLedgerDto>(PREVIEW_JC_KEY, {
+      plans: [],
+      results: {},
+      cloud_connected: false,
+    });
+    const res: JcResultDto = {
+      matchId: input.match_id,
+      matchDate: null,
+      home: Number.isFinite(home) ? home : 0,
+      away: Number.isFinite(away) ? away : 0,
+      status: "final",
+      manual: true,
+      source: "手动录入",
+    };
+    writePreviewJson(PREVIEW_JC_KEY, {
+      ...ledger,
+      results: { ...ledger.results, [res.matchId]: res },
+    });
+    return Promise.resolve(res);
+  }
   return invoke<JcResultDto>("jc_save_manual_result", { input });
 }
 

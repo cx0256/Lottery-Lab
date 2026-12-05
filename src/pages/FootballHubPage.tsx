@@ -1,14 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronRight,
+  ChevronUp,
   Cloud,
+  Globe,
   RefreshCw,
   Save,
   Sparkles,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
 import {
   JC_MARKET_CODES,
@@ -177,9 +179,19 @@ function impliedProbabilities(m: RawMatch) {
     .sort((a, b) => b.pct - a.pct);
 }
 
+function parseTabParam(raw: string | null): HubTab {
+  if (raw === "ai" || raw === "worldcup") return raw;
+  return "matches";
+}
+
 export function FootballHubPage(): JSX.Element {
-  const [tab, setTab] = useState<HubTab>("matches");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = parseTabParam(searchParams.get("tab"));
   const [toast, setToast] = useState("");
+
+  const switchTab = (next: HubTab) => {
+    setSearchParams(next === "matches" ? {} : { tab: next }, { replace: true });
+  };
 
   const say = (msg: string) => {
     setToast(msg);
@@ -190,7 +202,7 @@ export function FootballHubPage(): JSX.Element {
     queryKey: ["jc", "feed"],
     queryFn: jcFetchFeed,
     staleTime: 60_000,
-    retry: 1,
+    retry: 0,
   });
 
   const allMatches = useMemo<RawMatch[]>(() => {
@@ -204,30 +216,41 @@ export function FootballHubPage(): JSX.Element {
 
   return (
     <div className="space-y-4">
-      {/* 顶部分段切换器 */}
-      <div className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-card p-1 shadow-sm">
-        {(
-          [
-            ["matches", "日常竞彩选单"],
-            ["ai", "AI 三档预测"],
-            ["worldcup", "世界杯实验"],
-          ] as const
-        ).map(([key, label]) => (
+      {/* 顶部分段切换：主流程两段 + 紧凑世界杯入口 */}
+      {tab !== "worldcup" && (
+        <div className="flex items-center gap-2">
+          <div className="grid flex-1 grid-cols-2 gap-1 rounded-xl border border-border bg-card p-1 shadow-sm">
+            {(
+              [
+                ["matches", "在售选单"],
+                ["ai", "AI 三档串关"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => switchTab(key)}
+                className={cn(
+                  "min-h-[36px] rounded-lg px-2 py-1 text-xs font-semibold transition sm:text-sm",
+                  tab === key
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "text-muted-foreground hover:bg-secondary",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <button
-            key={key}
             type="button"
-            onClick={() => setTab(key)}
-            className={cn(
-              "min-h-[38px] rounded-lg px-2 py-1.5 text-xs font-semibold transition sm:text-sm",
-              tab === key
-                ? "bg-primary text-primary-foreground shadow-sm"
-                : "text-muted-foreground hover:bg-secondary",
-            )}
+            onClick={() => switchTab("worldcup")}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-border bg-card px-3 text-xs font-semibold text-foreground shadow-sm hover:bg-secondary"
           >
-            {label}
+            <Globe className="h-3.5 w-3.5 text-primary" aria-hidden />
+            世界杯
           </button>
-        ))}
-      </div>
+        </div>
+      )}
 
       {tab === "matches" && (
         <DailyMatchSelector
@@ -247,7 +270,9 @@ export function FootballHubPage(): JSX.Element {
         />
       )}
 
-      {tab === "worldcup" && <WorldCupPage />}
+      {tab === "worldcup" && (
+        <WorldCupPage onBack={() => switchTab("matches")} />
+      )}
 
       {toast && (
         <div
@@ -286,6 +311,7 @@ function DailyMatchSelector({
   const [selection, setSelection] = useState<Record<string, JcPlanLeg>>({});
   const [multiple, setMultiple] = useState<number>(1);
   const [modalMatchId, setModalMatchId] = useState<string | null>(null);
+  const [slipOpen, setSlipOpen] = useState<boolean>(false);
 
   useEffect(() => {
     if (dates.length && (!selectedDate || !dates.includes(selectedDate))) {
@@ -366,11 +392,12 @@ function DailyMatchSelector({
         ticket: null,
       });
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
       setSelection({});
+      setSlipOpen(false);
       queryClient.invalidateQueries({ queryKey: ["jc"] });
       onToast("竞彩足球方案已保存至账本");
-      navigate("/records");
+      navigate(`/records?open=football:${encodeURIComponent(saved.id)}&share=1`);
     },
     onError: (err) => onToast(String(err)),
   });
@@ -380,7 +407,7 @@ function DailyMatchSelector({
     : null;
 
   return (
-    <div className="space-y-3 pb-28">
+    <div className={cn("space-y-3", legs.length > 0 && "pb-16")}>
       <div className="flex items-center gap-2">
         <select
           aria-label="销售日期"
@@ -406,7 +433,7 @@ function DailyMatchSelector({
           type="button"
           onClick={onRefresh}
           disabled={loading}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium"
+          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-medium"
         >
           <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} aria-hidden />
           刷新
@@ -421,7 +448,7 @@ function DailyMatchSelector({
               type="button"
               onClick={() => setLeagueFilter(lg)}
               className={cn(
-                "min-h-[34px] shrink-0 rounded-full border px-3 py-1 text-xs font-medium",
+                "min-h-[32px] shrink-0 rounded-full border px-3 text-xs font-medium",
                 leagueFilter === lg
                   ? "border-foreground bg-foreground text-background"
                   : "border-border bg-card text-muted-foreground",
@@ -435,16 +462,18 @@ function DailyMatchSelector({
 
       <p className="text-[11px] text-muted-foreground">
         {feedMeta?.officialOffline
-          ? "官方当前处于非交易停售时段（交易时间：周一至周五 11:00–22:00，周末 11:00–23:00）"
+          ? "官方当前处于非交易停售时段（周一至周五 11:00–22:00，周末 11:00–23:00）"
           : `${String(feedMeta?.source ?? "中国竞彩网")} · 共 ${allMatches.length} 场在售`}
       </p>
 
       {visibleMatches.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border bg-card p-6 text-center text-xs text-muted-foreground">
-          {loading ? "正在直连中国竞彩网拉取实时赛单…" : "当前时段暂无可投注赛事，开售后点击刷新即可加载。"}
+          {loading
+            ? "正在直连中国竞彩网拉取实时赛单…"
+            : "当前时段暂无可投注赛事，开售后点击刷新即可加载。"}
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="space-y-2">
           {visibleMatches.map((m) => {
             const mid = String(m.matchId);
             const chosen = selection[mid];
@@ -453,13 +482,12 @@ function DailyMatchSelector({
             const hasSingle = (m.poolList ?? []).some(
               (r) => r.poolStatus === "Selling" && Number(r.bettingSingle) === 1,
             );
-            const goalLineRaw = String(m.hhad?.goalLine ?? "—");
-            const goalLineNum = Number(m.hhad?.goalLine ?? 0);
+            const hasExtraChosen = Boolean(chosen && chosen.market !== "had");
 
             return (
               <article
                 key={mid}
-                className="space-y-2 rounded-xl border border-border bg-card p-3.5 shadow-sm"
+                className="space-y-2 rounded-xl border border-border bg-card p-3 shadow-sm"
               >
                 <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                   <span className="font-mono font-semibold">
@@ -468,7 +496,7 @@ function DailyMatchSelector({
                   <div className="flex items-center gap-1.5">
                     {hasSingle && (
                       <span className="rounded bg-primary/12 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
-                        可单关
+                        单关
                       </span>
                     )}
                     <span className="font-mono">
@@ -477,77 +505,74 @@ function DailyMatchSelector({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-sm font-bold">
-                  <span className="truncate text-right">{m.homeTeamAbbName}</span>
-                  <span className="text-xs font-normal text-muted-foreground">VS</span>
-                  <span className="truncate text-left">{m.awayTeamAbbName}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 text-sm font-bold">
+                    <span className="truncate">{m.homeTeamAbbName}</span>
+                    <span className="mx-1.5 text-xs font-normal text-muted-foreground">VS</span>
+                    <span className="truncate">{m.awayTeamAbbName}</span>
+                  </div>
+                  {best && (
+                    <span className="shrink-0 text-[10px] font-medium text-muted-foreground">
+                      首选 {jcOptionLabel("had", best.code)} {best.pct.toFixed(0)}%
+                    </span>
+                  )}
                 </div>
 
-                {(["had", "hhad"] as const).map((market) => (
-                  <div
-                    key={market}
-                    className="grid grid-cols-[32px_repeat(3,minmax(0,1fr))] gap-1.5"
-                  >
-                    <span
-                      className={cn(
-                        "grid place-items-center rounded-lg font-mono text-xs font-bold",
-                        market === "had"
-                          ? "bg-muted text-muted-foreground"
-                          : goalLineNum > 0
-                            ? "bg-emerald-100 text-emerald-900"
-                            : goalLineNum < 0
-                              ? "bg-orange-100 text-orange-900"
-                              : "bg-muted text-muted-foreground",
-                      )}
-                    >
-                      {market === "had" ? "0" : goalLineRaw}
-                    </span>
-                    {(["h", "d", "a"] as const).map((code) => {
-                      const sp = getOdds(m, market, code);
-                      const avail = Boolean(sp && isMarketAvailable(m, market));
-                      const isChosen =
-                        chosen?.market === market && chosen?.code === code;
-                      return (
-                        <button
-                          key={code}
-                          type="button"
-                          disabled={!avail}
-                          onClick={() => togglePick(m, market, code)}
+                {/* 单排胜平负 3 键 + 右侧更多玩法按钮 */}
+                <div className="grid grid-cols-[repeat(3,minmax(0,1fr))_76px] gap-1.5">
+                  {(["h", "d", "a"] as const).map((code) => {
+                    const sp = getOdds(m, "had", code);
+                    const avail = Boolean(sp && isMarketAvailable(m, "had"));
+                    const isChosen = chosen?.market === "had" && chosen?.code === code;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        disabled={!avail}
+                        onClick={() => togglePick(m, "had", code)}
+                        className={cn(
+                          "flex min-h-[44px] flex-col items-center justify-center rounded-lg border px-1 py-1 text-xs font-semibold transition active:scale-[0.98] disabled:opacity-40",
+                          isChosen
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-border bg-background text-foreground",
+                        )}
+                      >
+                        <span>{jcOptionLabel("had", code)}</span>
+                        <small
                           className={cn(
-                            "flex min-h-[46px] flex-col items-center justify-center rounded-lg border px-1 py-1 text-xs font-semibold transition active:scale-[0.98] disabled:opacity-40",
-                            isChosen
-                              ? "border-primary bg-primary text-primary-foreground"
-                              : "border-border bg-background text-foreground",
+                            "font-mono text-[10px]",
+                            isChosen ? "text-primary-foreground/85" : "text-muted-foreground",
                           )}
                         >
-                          <span>{jcOptionLabel(market, code)}</span>
-                          <small
-                            className={cn(
-                              "font-mono text-[10px]",
-                              isChosen ? "text-primary-foreground/85" : "text-muted-foreground",
-                            )}
-                          >
-                            {sp ? sp.toFixed(2) : "—"}
-                          </small>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))}
+                          {sp ? sp.toFixed(2) : "—"}
+                        </small>
+                      </button>
+                    );
+                  })}
 
-                <div className="flex items-center justify-between border-t border-border pt-2 text-xs">
-                  <span className="font-medium text-orange-800">
-                    {best
-                      ? `SP首选 ${jcOptionLabel("had", best.code)} ${best.sp.toFixed(2)} (${best.pct.toFixed(0)}%)`
-                      : "暂无胜平负SP"}
-                  </span>
                   <button
                     type="button"
                     onClick={() => setModalMatchId(mid)}
-                    className="inline-flex min-h-[32px] items-center gap-0.5 font-semibold text-primary"
+                    className={cn(
+                      "flex min-h-[44px] flex-col items-center justify-center rounded-lg border px-1 py-1 text-[11px] font-semibold transition",
+                      hasExtraChosen
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-secondary/70 text-primary",
+                    )}
                   >
-                    比分 / 总进球 / 半全场
-                    <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+                    {hasExtraChosen && chosen ? (
+                      <>
+                        <span className="max-w-full truncate">{chosen.label}</span>
+                        <small className="font-mono text-[10px] text-primary-foreground/85">
+                          {chosen.sp.toFixed(2)}
+                        </small>
+                      </>
+                    ) : (
+                      <span className="inline-flex items-center gap-0.5">
+                        +4玩法
+                        <ChevronRight className="h-3 w-3" aria-hidden />
+                      </span>
+                    )}
                   </button>
                 </div>
               </article>
@@ -556,56 +581,151 @@ function DailyMatchSelector({
         </div>
       )}
 
-      {/* 底部串关算奖浮动条 */}
-      {legs.length > 0 && (
-        <div className="fixed inset-x-2 bottom-16 z-30 mx-auto max-w-2xl rounded-xl border border-border bg-card/95 p-3 shadow-xl backdrop-blur md:bottom-4">
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setSelection({})}
-              className="min-h-[36px] rounded-lg border border-border px-2.5 text-xs"
-            >
-              清空
-            </button>
-            <span className="rounded-full bg-secondary px-3 py-1 text-xs font-semibold">
-              {legs.length === 1 ? "单关" : `${legs.length}串1`}
+      {/* 底部 48px 折叠购彩篮胶囊 */}
+      {legs.length > 0 && !slipOpen && (
+        <div className="fixed inset-x-3 bottom-[64px] z-30 mx-auto flex h-12 max-w-2xl items-center justify-between gap-2 rounded-full border border-zinc-700 bg-zinc-900 px-3 text-white shadow-xl md:bottom-4">
+          <button
+            type="button"
+            onClick={() => setSlipOpen(true)}
+            className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs"
+          >
+            <span className="grid h-6 min-w-6 place-items-center rounded-full bg-primary px-1.5 font-mono text-xs font-bold text-primary-foreground">
+              {legs.length}
             </span>
-            <label className="flex items-center gap-1.5 text-xs">
-              倍数
-              <input
-                type="number"
-                min={1}
-                max={9999}
-                value={multiple}
-                onChange={(e) => setMultiple(Math.max(1, Math.round(Number(e.target.value) || 1)))}
-                className="min-h-[36px] w-16 rounded-lg border border-border bg-background px-2 text-center font-mono text-sm"
-              />
-            </label>
-          </div>
-          <div className="mt-2 flex items-center justify-between gap-2">
-            <div className="text-xs">
-              投入 <strong className="font-mono">{legs.length ? 2 * multiple : 0}元</strong> · 预计最高{" "}
-              <strong className="font-mono text-orange-700">
-                {!validationError ? `${bonus.toFixed(2)}元` : "—"}
-              </strong>
-            </div>
-            <button
-              type="button"
-              disabled={Boolean(validationError) || saveMutation.isPending}
-              onClick={() => saveMutation.mutate()}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-50"
-            >
-              <Save className="h-3.5 w-3.5" aria-hidden />
-              保存方案
-            </button>
-          </div>
-          {validationError && (
-            <p className="mt-1 text-center text-[11px] text-destructive">{validationError}</p>
-          )}
+            <span className="truncate font-medium">
+              {legs.length === 1 ? "单关" : `${legs.length}串1`} ·{" "}
+              {!validationError ? `预计 ${bonus.toFixed(2)}元` : validationError}
+            </span>
+            <ChevronUp className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={() => setSlipOpen(true)}
+            className="shrink-0 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground"
+          >
+            确认方案
+          </button>
         </div>
       )}
 
-      {/* 全玩法弹窗 */}
+      {/* 展开的购彩篮底部抽屉 */}
+      {legs.length > 0 && slipOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
+          <div className="flex max-h-[82dvh] w-full max-w-lg flex-col rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl">
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <div>
+                <h3 className="text-base font-bold">
+                  已选方案 · {legs.length === 1 ? "单关" : `${legs.length}串1`}
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  投入 {2 * multiple} 元 · 预计最高{" "}
+                  <strong className="font-mono text-orange-700">
+                    {!validationError ? `${bonus.toFixed(2)} 元` : "—"}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSlipOpen(false)}
+                aria-label="收起购彩篮"
+                className="rounded-lg border border-border p-1.5"
+              >
+                <X className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
+
+            <div className="my-3 space-y-2 overflow-y-auto pr-1">
+              {legs.map((leg) => (
+                <div
+                  key={leg.matchId}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background p-2.5 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold">
+                      {leg.num} · {leg.home} VS {leg.away}
+                    </div>
+                    <div className="mt-0.5 text-primary font-medium">
+                      {JC_MARKET_NAMES[leg.market]} · {leg.label} (SP {leg.sp.toFixed(2)})
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`移除 ${leg.home}`}
+                    onClick={() =>
+                      setSelection((prev) => {
+                        const next = { ...prev };
+                        delete next[leg.matchId];
+                        return next;
+                      })
+                    }
+                    className="rounded p-1.5 text-muted-foreground hover:text-destructive"
+                  >
+                    <X className="h-4 w-4" aria-hidden />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="space-y-3 border-t border-border pt-3">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelection({});
+                    setSlipOpen(false);
+                  }}
+                  className="min-h-[34px] rounded-lg border border-border px-3 text-muted-foreground"
+                >
+                  清空全部
+                </button>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-muted-foreground">倍数</span>
+                  <button
+                    type="button"
+                    onClick={() => setMultiple((v) => Math.max(1, v - 1))}
+                    className="grid h-8 w-8 place-items-center rounded-lg border border-border font-mono font-bold"
+                  >
+                    -
+                  </button>
+                  <input
+                    type="number"
+                    min={1}
+                    max={9999}
+                    value={multiple}
+                    onChange={(e) =>
+                      setMultiple(Math.max(1, Math.round(Number(e.target.value) || 1)))
+                    }
+                    className="h-8 w-14 rounded-lg border border-border bg-background px-1 text-center font-mono text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setMultiple((v) => Math.min(9999, v + 1))}
+                    className="grid h-8 w-8 place-items-center rounded-lg border border-border font-mono font-bold"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              {validationError && (
+                <p className="text-center text-xs text-destructive">{validationError}</p>
+              )}
+
+              <button
+                type="button"
+                disabled={Boolean(validationError) || saveMutation.isPending}
+                onClick={() => saveMutation.mutate()}
+                className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl bg-primary text-sm font-semibold text-primary-foreground disabled:opacity-50"
+              >
+                <Save className="h-4 w-4" aria-hidden />
+                {saveMutation.isPending ? "保存中…" : "保存至账本"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 全玩法抽屉 */}
       {modalMatch && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4">
           <div className="max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl">
@@ -616,6 +736,7 @@ function DailyMatchSelector({
               <button
                 type="button"
                 onClick={() => setModalMatchId(null)}
+                aria-label="关闭全玩法弹窗"
                 className="rounded-lg border border-border p-1.5"
               >
                 <X className="h-4 w-4" aria-hidden />
@@ -686,6 +807,7 @@ function CloudAiPredictionView({
   const cloudStatusQuery = useQuery({
     queryKey: ["cloud", "status"],
     queryFn: cloudGetStatus,
+    retry: 0,
   });
 
   const connected = Boolean(cloudStatusQuery.data?.connected);
@@ -803,7 +925,7 @@ function CloudAiPredictionView({
           expectedPrices: prepared.legs,
         },
       });
-      await jcSavePlan({
+      return await jcSavePlan({
         id: savedCloud.plan?.id || makeUuid(),
         time: savedCloud.plan?.time || Date.now(),
         legs: prepared.legs,
@@ -814,10 +936,10 @@ function CloudAiPredictionView({
         aiTier: tier,
       });
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: ["jc"] });
       onToast("已按最新官方 SP 核验并保存至本地与云端账本");
-      navigate("/records");
+      navigate(`/records?open=football:${encodeURIComponent(saved.id)}&share=1`);
     },
     onError: (err) => onToast(String(err)),
   });
@@ -826,7 +948,7 @@ function CloudAiPredictionView({
     return (
       <section className="space-y-3 rounded-xl border border-border bg-card p-5 text-center shadow-sm">
         <Cloud className="mx-auto h-8 w-8 text-primary" aria-hidden />
-        <h3 className="text-base font-semibold">连接云端引擎以启用 AI 三档串关推演</h3>
+        <h3 className="text-base font-semibold">连接云端引擎以启用 AI 三档串关</h3>
         <p className="text-xs leading-relaxed text-muted-foreground">
           AI 三档预测（百倍 / 2000倍 / 更高赔率）依托你的 Cloudflare Worker + Queue 后台队列运行，提交后关闭手机照样完成多源检索与官方 SP 逐关核验。
         </p>
@@ -835,7 +957,7 @@ function CloudAiPredictionView({
           onClick={() => navigate("/settings")}
           className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
         >
-          前往「设置」绑定云端启用链接
+          前往「设置」绑定云端连接
         </button>
       </section>
     );
@@ -848,9 +970,9 @@ function CloudAiPredictionView({
       <section className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-sm">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-base font-semibold">AI 竞彩两阶段预测引擎</h3>
+            <h3 className="text-base font-semibold">AI 竞彩两阶段预测</h3>
             <p className="text-xs text-muted-foreground">
-              阶段一多源检索核验阵容战术 → 阶段二官方 SP 还原三档串关
+              多源检索阵容战术 → 官方 SP 还原三档串关
             </p>
           </div>
           <button
@@ -909,7 +1031,7 @@ function CloudAiPredictionView({
           </div>
         </div>
 
-        <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
+        <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
           {sellingMatches.length === 0 ? (
             <p className="py-4 text-center text-xs text-muted-foreground">
               当前暂无在售比赛
@@ -966,7 +1088,6 @@ function CloudAiPredictionView({
         </button>
       </section>
 
-      {/* 当前选中预测详情 */}
       {job && (
         <section className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-sm">
           <div className="flex items-center justify-between gap-2">
@@ -989,7 +1110,6 @@ function CloudAiPredictionView({
             </div>
           )}
 
-          {/* 三档方案展示 */}
           {(job.report?.plans ?? []).map((plan) => (
             <div
               key={plan.key}
@@ -1062,7 +1182,6 @@ function CloudAiPredictionView({
             </div>
           ))}
 
-          {/* 单场研究主表折叠 */}
           {(job.report?.matches ?? []).length > 0 && (
             <details className="rounded-lg border border-border p-3">
               <summary className="cursor-pointer text-xs font-semibold text-primary">
@@ -1093,7 +1212,6 @@ function CloudAiPredictionView({
         </section>
       )}
 
-      {/* 最近云端 AI 预测历史 */}
       <section className="space-y-2.5 rounded-xl border border-border bg-card p-4 shadow-sm">
         <h3 className="text-sm font-semibold">最近云端 AI 预测记录</h3>
         {(jobsQuery.data ?? []).length === 0 ? (

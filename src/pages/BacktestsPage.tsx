@@ -48,7 +48,11 @@ const DEFAULT_REQUEST_BY_TYPE: Record<LotteryType, string> = {
   dlt: "大乐透 20 元 追加 平衡",
 };
 
-export function BacktestsPage(): JSX.Element {
+export function BacktestsPage({
+  embedded = false,
+}: {
+  embedded?: boolean;
+}): JSX.Element {
   const queryClient = useQueryClient();
   const [form, setForm] = useState({
     lotteryType: "kl8" as LotteryType,
@@ -179,13 +183,15 @@ export function BacktestsPage(): JSX.Element {
   });
 
   return (
-    <div className="space-y-6">
-      <header>
-        <h2 className="text-2xl font-semibold tracking-tight">回测</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          在历史期号区间内跑多策略对比，支持数据与表格导出。
-        </p>
-      </header>
+    <div className="space-y-4">
+      {!embedded && (
+        <header>
+          <h2 className="text-2xl font-semibold tracking-tight">回测</h2>
+          <p className="mt-2 text-sm text-muted-foreground">
+            在历史期号区间内跑多策略对比，支持数据与表格导出。
+          </p>
+        </header>
+      )}
 
       <section className="rounded-lg border border-border bg-card/60 p-4 text-sm">
         <h3 className="font-semibold">回测方法</h3>

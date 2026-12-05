@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowLeft,
   BrainCircuit,
   CalendarDays,
   Database,
@@ -7,9 +8,10 @@ import {
   Search,
   ShieldCheck,
   WalletCards,
+  X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
-import type { ComponentType, ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import {
   createWorldCupBudgetPlan,
@@ -30,40 +32,36 @@ import {
 } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 
-type TabKey = "overview" | "matches" | "intel" | "prediction" | "budget" | "sources";
-
-const TABS: Array<{ key: TabKey; label: string }> = [
-  { key: "overview", label: "总览" },
-  { key: "matches", label: "比赛" },
-  { key: "intel", label: "情报" },
-  { key: "prediction", label: "预测" },
-  { key: "budget", label: "预算模拟" },
-  { key: "sources", label: "数据源" },
-];
-
 const EMPTY_MATCHES: WorldCupMatchDto[] = [];
 
-export function WorldCupPage(): JSX.Element {
+export function WorldCupPage({
+  onBack,
+}: {
+  onBack?: () => void;
+}): JSX.Element {
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<TabKey>("overview");
   const [selectedMatchId, setSelectedMatchId] = useState<number | null>(null);
   const [filter, setFilter] = useState("");
   const [intelQuery, setIntelQuery] = useState("");
   const [budget, setBudget] = useState(100);
   const [riskMode, setRiskMode] = useState("balanced");
   const [statusMessage, setStatusMessage] = useState<string>("");
+  const [sourcesModalOpen, setSourcesModalOpen] = useState(false);
 
   const matchesQuery = useQuery({
     queryKey: ["worldcup", "matches"],
     queryFn: listWorldCupMatches,
+    retry: 0,
   });
   const sourceHealthQuery = useQuery({
     queryKey: ["worldcup", "source-health"],
     queryFn: () => listWorldCupSourceHealth(12),
+    retry: 0,
   });
   const queueQuery = useQuery({
     queryKey: ["worldcup", "queue"],
     queryFn: () => listWorldCupQueueJobs(10),
+    retry: 0,
   });
 
   const matches = matchesQuery.data ?? EMPTY_MATCHES;
@@ -75,6 +73,7 @@ export function WorldCupPage(): JSX.Element {
     queryKey: ["worldcup", "match-detail", effectiveMatchId],
     queryFn: () => getWorldCupMatchDetail(effectiveMatchId as number),
     enabled: effectiveMatchId !== null,
+    retry: 0,
   });
 
   const filteredMatches = useMemo(() => {
@@ -137,7 +136,6 @@ export function WorldCupPage(): JSX.Element {
         `赛前情报已完成：通过 ${result.accepted_count} 条，合计 ${result.evidence_count} 条。`,
       );
       refreshAll();
-      setActiveTab("intel");
     },
     onError: (error) => setStatusMessage(String(error)),
   });
@@ -151,7 +149,6 @@ export function WorldCupPage(): JSX.Element {
     onSuccess: () => {
       setStatusMessage("比赛模拟已生成。");
       refreshAll();
-      setActiveTab("prediction");
     },
     onError: (error) => setStatusMessage(String(error)),
   });
@@ -174,7 +171,6 @@ export function WorldCupPage(): JSX.Element {
           : "预算模拟已生成。",
       );
       refreshAll();
-      setActiveTab("budget");
     },
     onError: (error) => setStatusMessage(String(error)),
   });
@@ -187,92 +183,58 @@ export function WorldCupPage(): JSX.Element {
     predictionMutation.isPending ||
     budgetMutation.isPending;
 
+  const evidence = detailQuery.data?.evidence ?? [];
+  const latestPrediction = detailQuery.data?.predictions[0];
+  const latestBudget = detailQuery.data?.budget_plans[0];
+  const sourceHealth = detailQuery.data?.source_health ?? sourceHealthQuery.data ?? [];
+
   return (
-    <div className="space-y-6">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-semibold tracking-tight">世界杯</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            赛事情报、模型模拟和体彩赔率预算模拟，所有结论保留来源与风险边界。
-          </p>
+    <div className="space-y-3">
+      {/* 精简顶部栏：返回 + 同步赛程 + 数据源健康弹窗 */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs font-medium hover:bg-secondary"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
+              返回竞彩
+            </button>
+          )}
+          <span className="text-sm font-semibold">世界杯三步专题</span>
         </div>
-        <div className="flex flex-wrap gap-2">
+
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => syncScheduleMutation.mutate()}
             disabled={busy}
-            className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-sm font-medium hover:bg-secondary disabled:opacity-60"
+            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs font-medium disabled:opacity-50"
           >
-            <RefreshCw className="h-4 w-4" />
+            <RefreshCw
+              className={cn("h-3.5 w-3.5", syncScheduleMutation.isPending && "animate-spin")}
+              aria-hidden
+            />
             同步赛程
           </button>
           <button
             type="button"
-            onClick={() => syncOddsMutation.mutate()}
-            disabled={busy}
-            className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-sm font-medium hover:bg-secondary disabled:opacity-60"
+            onClick={() => setSourcesModalOpen(true)}
+            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs font-medium"
           >
-            <ShieldCheck className="h-4 w-4" />
-            同步体彩源
-          </button>
-          <button
-            type="button"
-            onClick={() => syncReferenceMutation.mutate()}
-            disabled={busy}
-            className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-sm font-medium hover:bg-secondary disabled:opacity-60"
-          >
-            <Database className="h-4 w-4" />
-            检查备用源
+            <Database className="h-3.5 w-3.5" aria-hidden />
+            数据源
           </button>
         </div>
-      </header>
+      </div>
 
-      {statusMessage ? (
-        <div className="rounded-md border border-border bg-card px-4 py-3 text-sm text-foreground">
+      {statusMessage && (
+        <div className="rounded-lg border border-border bg-card px-3 py-2 text-xs text-foreground">
           {statusMessage}
         </div>
-      ) : null}
-
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <MetricCard
-          icon={CalendarDays}
-          label="比赛总数"
-          value={matches.length ? `${matches.length} 场` : "未同步"}
-        />
-        <MetricCard
-          icon={Search}
-          label="已审查情报"
-          value={`${matches.reduce((sum, match) => sum + match.intelligence_count, 0)} 条`}
-        />
-        <MetricCard
-          icon={BrainCircuit}
-          label="已生成模拟"
-          value={`${matches.filter((match) => match.latest_prediction_id).length} 场`}
-        />
-        <MetricCard
-          icon={WalletCards}
-          label="预算模拟"
-          value={`${matches.filter((match) => match.latest_plan_id).length} 场`}
-        />
-      </div>
-
-      <div className="flex gap-1.5 overflow-x-auto border-b border-border pb-2 whitespace-nowrap">
-        {TABS.map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            onClick={() => setActiveTab(tab.key)}
-            className={cn(
-              "rounded-md px-3 py-2 text-sm transition-colors",
-              activeTab === tab.key
-                ? "bg-primary text-primary-foreground"
-                : "text-muted-foreground hover:bg-secondary hover:text-foreground",
-            )}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      )}
 
       {matches.length === 0 ? (
         <EmptyState
@@ -280,452 +242,230 @@ export function WorldCupPage(): JSX.Element {
           onSync={() => syncScheduleMutation.mutate()}
         />
       ) : (
-        <div className="grid gap-5 lg:grid-cols-[360px_minmax(0,1fr)]">
-          <section className="space-y-3 lg:sticky lg:top-4 lg:self-start">
-            <div className="rounded-md border border-border bg-card p-3">
-              <input
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-                placeholder="筛选球队、阶段、城市或场次"
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
-              />
-              <div className="mt-2 text-xs text-muted-foreground">
-                当前显示 {filteredMatches.length} / {matches.length} 场
-              </div>
+        <div className="space-y-3">
+          {/* 第 1 步：选择世界杯场次 */}
+          <section className="space-y-2.5 rounded-xl border border-border bg-card p-3.5 shadow-sm">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold">1. 选择世界杯场次</h3>
+              <span className="text-[11px] text-muted-foreground">
+                {filteredMatches.length} / {matches.length} 场
+              </span>
             </div>
-            <div className="max-h-[280px] space-y-2 overflow-auto pr-1 lg:max-h-[calc(100vh-270px)]">
+            <input
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              placeholder="搜索球队、阶段、城市或场次号"
+              className="w-full rounded-lg border border-input bg-background px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-ring"
+            />
+            <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
               {filteredMatches.map((match) => (
                 <button
                   type="button"
                   key={match.id}
                   onClick={() => setSelectedMatchId(match.id)}
                   className={cn(
-                    "w-full rounded-md border border-border bg-card p-3.5 text-left text-sm transition-colors hover:bg-secondary",
-                    effectiveMatchId === match.id && "border-primary bg-accent",
+                    "w-full rounded-lg border p-2.5 text-left text-xs transition",
+                    effectiveMatchId === match.id
+                      ? "border-primary bg-primary/8"
+                      : "border-border bg-background hover:bg-secondary",
                   )}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-[11px] text-muted-foreground">
-                        第 {match.match_no} 场
-                      </div>
-                      <div className="mt-1 font-semibold leading-5 text-foreground">
-                        {matchTitle(match)}
-                      </div>
-                    </div>
-                    <span className="shrink-0 rounded bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
+                  <div className="flex items-center justify-between gap-2">
+                    <strong className="truncate text-sm">{matchTitle(match)}</strong>
+                    <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
                       {match.stage}
                     </span>
                   </div>
-                  <div className="mt-2 text-xs text-muted-foreground">
-                    {formatTime(match.kickoff_beijing)} · {match.city}
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-1 text-[11px]">
-                    <StatusPill label={`情报 ${match.intelligence_count}`} />
-                    {match.latest_prediction_id ? <StatusPill label="已模拟" /> : null}
-                    {match.latest_plan_id ? <StatusPill label="有预算" /> : null}
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                    <span>第 {match.match_no} 场</span>
+                    <span>{formatTime(match.kickoff_beijing)}</span>
+                    <span>情报 {match.intelligence_count}</span>
+                    {match.latest_prediction_id && (
+                      <span className="text-primary font-medium">已模拟</span>
+                    )}
                   </div>
                 </button>
               ))}
             </div>
           </section>
 
-          <section className="min-w-0">
-            {selectedMatch ? (
-              <MatchWorkspace
-                activeTab={activeTab}
-                match={selectedMatch}
-                evidence={detailQuery.data?.evidence ?? []}
-                predictions={detailQuery.data?.predictions ?? []}
-                budgetPlans={detailQuery.data?.budget_plans ?? []}
-                sourceHealth={
-                  detailQuery.data?.source_health ?? sourceHealthQuery.data ?? []
-                }
-                queueCount={queueQuery.data?.length ?? 0}
-                intelQuery={intelQuery}
-                setIntelQuery={setIntelQuery}
-                budget={budget}
-                setBudget={setBudget}
-                riskMode={riskMode}
-                setRiskMode={setRiskMode}
-                busy={busy || detailQuery.isFetching}
-                onFetchIntel={() => intelligenceMutation.mutate()}
-                onPredict={() => predictionMutation.mutate()}
-                onBudget={() => budgetMutation.mutate()}
-              />
-            ) : null}
-          </section>
+          {selectedMatch && (
+            <>
+              {/* 第 2 步：赛前情报与比赛模拟 */}
+              <section className="space-y-3 rounded-xl border border-border bg-card p-3.5 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold">
+                      2. 情报与模拟 · {matchTitle(selectedMatch)}
+                    </h3>
+                    <p className="text-[11px] text-muted-foreground">
+                      已审查情报 {evidence.length} 条 · {selectedMatch.city} {selectedMatch.venue}
+                    </p>
+                  </div>
+                  <a
+                    href={selectedMatch.source_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-secondary"
+                  >
+                    官方赛程
+                  </a>
+                </div>
+
+                <textarea
+                  value={intelQuery}
+                  onChange={(event) => setIntelQuery(event.target.value)}
+                  placeholder="可选关注点（伤停、预计首发、体彩赔率变化等）"
+                  rows={2}
+                  className="w-full rounded-lg border border-input bg-background px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-ring"
+                />
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => intelligenceMutation.mutate()}
+                    disabled={busy}
+                    className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-semibold hover:bg-secondary disabled:opacity-50"
+                  >
+                    <Search className="h-3.5 w-3.5" aria-hidden />
+                    获取赛前情报
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => predictionMutation.mutate()}
+                    disabled={busy || evidence.length === 0}
+                    className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+                  >
+                    <BrainCircuit className="h-3.5 w-3.5" aria-hidden />
+                    生成比赛模拟
+                  </button>
+                </div>
+
+                {evidence.length > 0 && (
+                  <details className="rounded-lg border border-border bg-background p-2.5">
+                    <summary className="cursor-pointer text-xs font-medium text-primary">
+                      查看已审查情报（{evidence.length} 条）
+                    </summary>
+                    <div className="mt-2 max-h-52 space-y-2 overflow-y-auto pr-1">
+                      {evidence.slice(0, 10).map((item: EvidenceItemDto) => (
+                        <div key={item.id} className="rounded border border-border p-2 text-xs">
+                          <div className="font-medium">{item.title}</div>
+                          <div className="mt-1 text-[11px] text-muted-foreground">
+                            {item.source_name} · 可信度 {(item.credibility * 100).toFixed(0)}%
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
+
+                {latestPrediction ? (
+                  <PredictionView prediction={latestPrediction} />
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {evidence.length === 0
+                      ? "先点击「获取赛前情报」，审查入库后再生成比赛模拟。"
+                      : "情报已就绪，点击「生成比赛模拟」输出概率与分析。"}
+                  </p>
+                )}
+              </section>
+
+              {/* 第 3 步：赔率预算方案 */}
+              <section className="space-y-3 rounded-xl border border-border bg-card p-3.5 shadow-sm">
+                <h3 className="text-sm font-semibold">3. 赔率预算方案</h3>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-xs">
+                    <span className="text-muted-foreground">预算（元）</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100000}
+                      value={budget}
+                      onChange={(event) => setBudget(Number(event.target.value))}
+                      className="mt-1 w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm outline-none"
+                    />
+                  </label>
+                  <label className="text-xs">
+                    <span className="text-muted-foreground">风险偏好</span>
+                    <select
+                      value={riskMode}
+                      onChange={(event) => setRiskMode(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm outline-none"
+                    >
+                      <option value="conservative">保守</option>
+                      <option value="balanced">平衡</option>
+                      <option value="aggressive">激进</option>
+                    </select>
+                  </label>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => budgetMutation.mutate()}
+                  disabled={busy || !latestPrediction}
+                  className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-secondary text-xs font-semibold disabled:opacity-50"
+                >
+                  <WalletCards className="h-3.5 w-3.5" aria-hidden />
+                  生成预算模拟
+                </button>
+
+                {latestBudget ? (
+                  <BudgetView plan={latestBudget} />
+                ) : (
+                  <p className="text-xs text-muted-foreground">暂无预算模拟记录。</p>
+                )}
+              </section>
+            </>
+          )}
         </div>
       )}
-    </div>
-  );
-}
 
-function MatchWorkspace(props: {
-  activeTab: TabKey;
-  match: WorldCupMatchDto;
-  evidence: EvidenceItemDto[];
-  predictions: PredictionRunDto[];
-  budgetPlans: BudgetPlanDto[];
-  sourceHealth: SourceHealthDto[];
-  queueCount: number;
-  intelQuery: string;
-  setIntelQuery: (value: string) => void;
-  budget: number;
-  setBudget: (value: number) => void;
-  riskMode: string;
-  setRiskMode: (value: string) => void;
-  busy: boolean;
-  onFetchIntel: () => void;
-  onPredict: () => void;
-  onBudget: () => void;
-}): JSX.Element {
-  const latestPrediction = props.predictions[0];
-  const latestBudget = props.budgetPlans[0];
-  const isOverview = props.activeTab === "overview";
+      {/* 数据源与队列弹窗 */}
+      {sourcesModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
+          <div className="max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl">
+            <div className="mb-3 flex items-center justify-between border-b border-border pb-2.5">
+              <div>
+                <h3 className="text-base font-bold">世界杯数据源与任务队列</h3>
+                <p className="text-xs text-muted-foreground">
+                  队列任务 {queueQuery.data?.length ?? 0} 个
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSourcesModalOpen(false)}
+                aria-label="关闭数据源弹窗"
+                className="rounded-lg border border-border p-1.5"
+              >
+                <X className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
 
-  return (
-    <div className="space-y-4">
-      <div className="rounded-md border border-border bg-card p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="text-sm text-muted-foreground">
-              第 {props.match.match_no} 场 · {props.match.stage}
+            <div className="mb-3 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => syncOddsMutation.mutate()}
+                disabled={busy}
+                className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-border bg-background text-xs font-medium disabled:opacity-50"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
+                同步体彩源
+              </button>
+              <button
+                type="button"
+                onClick={() => syncReferenceMutation.mutate()}
+                disabled={busy}
+                className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-border bg-background text-xs font-medium disabled:opacity-50"
+              >
+                <Database className="h-3.5 w-3.5" aria-hidden />
+                检查备用源
+              </button>
             </div>
-            <h3 className="mt-1 text-xl font-semibold">
-              {matchTitle(props.match)}
-            </h3>
-            <div className="mt-2 flex flex-wrap gap-3 text-sm text-muted-foreground">
-              <span>{formatTime(props.match.kickoff_beijing)}</span>
-              <span>{props.match.city}</span>
-              <span>{props.match.venue}</span>
-            </div>
+
+            <SourceHealthList items={sourceHealth} />
           </div>
-          <a
-            href={props.match.source_url}
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-md border border-border px-3 py-2 text-sm hover:bg-secondary"
-          >
-            官方赛程源
-          </a>
         </div>
-      </div>
-
-      {isOverview || props.activeTab === "matches" ? (
-        <div className="grid gap-3 md:grid-cols-3">
-          <InfoPanel title="情报状态" value={`${props.evidence.length} 条`} />
-          <InfoPanel
-            title="模拟状态"
-            value={latestPrediction ? "已生成" : "未生成"}
-          />
-          <InfoPanel
-            title="预算状态"
-            value={latestBudget ? planningModeLabel(latestBudget.planning_mode) : "未生成"}
-          />
-        </div>
-      ) : null}
-
-      {isOverview ? (
-        <div className="space-y-4">
-          <IntelligencePanel
-            evidence={props.evidence}
-            intelQuery={props.intelQuery}
-            setIntelQuery={props.setIntelQuery}
-            busy={props.busy}
-            onFetchIntel={props.onFetchIntel}
-            evidenceLimit={6}
-            evidenceMaxClassName="max-h-72"
-          />
-          <PredictionPanel
-            evidenceCount={props.evidence.length}
-            prediction={latestPrediction}
-            busy={props.busy}
-            onPredict={props.onPredict}
-          />
-          <BudgetPanel
-            budget={props.budget}
-            setBudget={props.setBudget}
-            riskMode={props.riskMode}
-            setRiskMode={props.setRiskMode}
-            latestPrediction={latestPrediction}
-            latestBudget={latestBudget}
-            busy={props.busy}
-            onBudget={props.onBudget}
-          />
-          <SourcesPanel
-            queueCount={props.queueCount}
-            sourceHealth={props.sourceHealth}
-            maxClassName="max-h-56"
-          />
-        </div>
-      ) : null}
-
-      {props.activeTab === "intel" ? (
-        <IntelligencePanel
-          evidence={props.evidence}
-          intelQuery={props.intelQuery}
-          setIntelQuery={props.setIntelQuery}
-          busy={props.busy}
-          onFetchIntel={props.onFetchIntel}
-          evidenceLimit={12}
-          evidenceMaxClassName="max-h-[520px]"
-        />
-      ) : null}
-
-      {props.activeTab === "prediction" ? (
-        <PredictionPanel
-          evidenceCount={props.evidence.length}
-          prediction={latestPrediction}
-          busy={props.busy}
-          onPredict={props.onPredict}
-        />
-      ) : null}
-
-      {props.activeTab === "budget" ? (
-        <BudgetPanel
-          budget={props.budget}
-          setBudget={props.setBudget}
-          riskMode={props.riskMode}
-          setRiskMode={props.setRiskMode}
-          latestPrediction={latestPrediction}
-          latestBudget={latestBudget}
-          busy={props.busy}
-          onBudget={props.onBudget}
-        />
-      ) : null}
-
-      {props.activeTab === "sources" ? (
-        <SourcesPanel
-          queueCount={props.queueCount}
-          sourceHealth={props.sourceHealth}
-          maxClassName="max-h-[520px]"
-        />
-      ) : null}
-    </div>
-  );
-}
-
-function IntelligencePanel(props: {
-  evidence: EvidenceItemDto[];
-  intelQuery: string;
-  setIntelQuery: (value: string) => void;
-  busy: boolean;
-  onFetchIntel: () => void;
-  evidenceLimit: number;
-  evidenceMaxClassName: string;
-}): JSX.Element {
-  return (
-    <Panel
-      title="赛前情报"
-      action={
-        <button
-          type="button"
-          onClick={props.onFetchIntel}
-          disabled={props.busy}
-          className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
-        >
-          <Search className="h-4 w-4" />
-          获取赛前情报
-        </button>
-      }
-    >
-      <textarea
-        value={props.intelQuery}
-        onChange={(event) => props.setIntelQuery(event.target.value)}
-        placeholder="可补充关注点，例如：重点看伤停、预计首发、教练发布会、体彩赔率变化"
-        className="min-h-20 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
-      />
-      <EvidenceList
-        evidence={props.evidence}
-        limit={props.evidenceLimit}
-        maxClassName={props.evidenceMaxClassName}
-      />
-    </Panel>
-  );
-}
-
-function PredictionPanel(props: {
-  evidenceCount: number;
-  prediction: PredictionRunDto | undefined;
-  busy: boolean;
-  onPredict: () => void;
-}): JSX.Element {
-  return (
-    <Panel
-      title="比赛模拟"
-      action={
-        <button
-          type="button"
-          onClick={props.onPredict}
-          disabled={props.busy || props.evidenceCount === 0}
-          className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
-        >
-          <BrainCircuit className="h-4 w-4" />
-          生成模拟
-        </button>
-      }
-    >
-      {props.prediction ? (
-        <PredictionView prediction={props.prediction} />
-      ) : (
-        <MutedText>需要先获取并通过审查的赛前情报。</MutedText>
       )}
-    </Panel>
-  );
-}
-
-function BudgetPanel(props: {
-  budget: number;
-  setBudget: (value: number) => void;
-  riskMode: string;
-  setRiskMode: (value: string) => void;
-  latestPrediction: PredictionRunDto | undefined;
-  latestBudget: BudgetPlanDto | undefined;
-  busy: boolean;
-  onBudget: () => void;
-}): JSX.Element {
-  return (
-    <Panel
-      title="预算模拟"
-      action={
-        <button
-          type="button"
-          onClick={props.onBudget}
-          disabled={props.busy || !props.latestPrediction}
-          className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
-        >
-          <WalletCards className="h-4 w-4" />
-          生成预算模拟
-        </button>
-      }
-    >
-      <div className="grid gap-3">
-        <label className="text-sm">
-          <span className="text-muted-foreground">预算</span>
-          <input
-            type="number"
-            min={0}
-            max={100000}
-            value={props.budget}
-            onChange={(event) => props.setBudget(Number(event.target.value))}
-            className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 outline-none focus:ring-2 focus:ring-ring"
-          />
-        </label>
-        <label className="text-sm">
-          <span className="text-muted-foreground">风险偏好</span>
-          <select
-            value={props.riskMode}
-            onChange={(event) => props.setRiskMode(event.target.value)}
-            className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 outline-none focus:ring-2 focus:ring-ring"
-          >
-            <option value="conservative">保守</option>
-            <option value="balanced">平衡</option>
-            <option value="aggressive">激进</option>
-          </select>
-        </label>
-      </div>
-      {props.latestBudget ? (
-        <BudgetView plan={props.latestBudget} />
-      ) : (
-        <MutedText>没有预算模拟记录。</MutedText>
-      )}
-    </Panel>
-  );
-}
-
-function SourcesPanel(props: {
-  queueCount: number;
-  sourceHealth: SourceHealthDto[];
-  maxClassName: string;
-}): JSX.Element {
-  return (
-    <Panel title="数据源与队列">
-      <div className="mb-3 text-sm text-muted-foreground">
-        当前队列任务 {props.queueCount} 个。批量任务默认应限制未来 24/48 小时比赛。
-      </div>
-      <SourceHealthList items={props.sourceHealth} maxClassName={props.maxClassName} />
-    </Panel>
-  );
-}
-
-function MetricCard(props: {
-  icon: ComponentType<{ className?: string }>;
-  label: string;
-  value: string;
-}): JSX.Element {
-  const Icon = props.icon;
-  return (
-    <div className="rounded-md border border-border bg-card p-4">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <div className="text-xs text-muted-foreground">{props.label}</div>
-          <div className="mt-1 text-lg font-semibold">{props.value}</div>
-        </div>
-        <Icon className="h-5 w-5 text-primary" />
-      </div>
-    </div>
-  );
-}
-
-function Panel(props: {
-  title: string;
-  action?: ReactNode;
-  children: ReactNode;
-}): JSX.Element {
-  return (
-    <section className="rounded-md border border-border bg-card p-5">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-lg font-semibold">{props.title}</h3>
-        {props.action}
-      </div>
-      <div className="space-y-4">{props.children}</div>
-    </section>
-  );
-}
-
-function InfoPanel(props: { title: string; value: string }): JSX.Element {
-  return (
-    <div className="rounded-md border border-border bg-card p-4">
-      <div className="text-xs text-muted-foreground">{props.title}</div>
-      <div className="mt-1 font-semibold">{props.value}</div>
-    </div>
-  );
-}
-
-function EvidenceList(props: {
-  evidence: EvidenceItemDto[];
-  limit: number;
-  maxClassName: string;
-}): JSX.Element {
-  if (props.evidence.length === 0) {
-    return <MutedText>还没有赛前情报。点击获取后会先审查再入库。</MutedText>;
-  }
-  const visibleEvidence = props.evidence.slice(0, props.limit);
-  return (
-    <div>
-      <div className={cn("space-y-2 overflow-auto pr-1", props.maxClassName)}>
-        {visibleEvidence.map((item) => (
-        <div key={item.id} className="rounded-md border border-border bg-background p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="font-medium">{item.title}</div>
-            <div className="flex gap-1">
-              <StatusPill label={sourceLevelLabel(item.source_level)} />
-              <StatusPill label={item.audit_status === "accepted" ? "已通过" : "待核验"} />
-            </div>
-          </div>
-          <div className="mt-2 text-xs text-muted-foreground">
-            {item.source_name} · 可信度 {(item.credibility * 100).toFixed(0)}% ·{" "}
-            {formatTime(item.fetched_at)}
-          </div>
-        </div>
-      ))}
-      </div>
-      {props.evidence.length > visibleEvidence.length ? (
-        <div className="mt-2 text-xs text-muted-foreground">
-          已显示最近 {visibleEvidence.length} 条，共 {props.evidence.length} 条。
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -733,13 +473,13 @@ function EvidenceList(props: {
 function PredictionView(props: { prediction: PredictionRunDto }): JSX.Element {
   const probability = props.prediction.final_probability;
   return (
-    <div className="space-y-3">
-      <div className="grid gap-2 md:grid-cols-3">
+    <div className="space-y-2.5">
+      <div className="grid grid-cols-3 gap-2">
         <InfoPanel title="主胜" value={`${toPercent(probability.home_win)}%`} />
         <InfoPanel title="平局" value={`${toPercent(probability.draw)}%`} />
         <InfoPanel title="客胜" value={`${toPercent(probability.away_win)}%`} />
       </div>
-      <div className="rounded-md border border-border bg-background p-4">
+      <div className="rounded-lg border border-border bg-background p-3">
         <ReadableMarkdown text={props.prediction.analysis_markdown} />
       </div>
     </div>
@@ -749,15 +489,24 @@ function PredictionView(props: { prediction: PredictionRunDto }): JSX.Element {
 function BudgetView(props: { plan: BudgetPlanDto }): JSX.Element {
   const narrative = budgetNarrative(props.plan);
   return (
-    <div className="space-y-3">
-      <div className="grid gap-2 md:grid-cols-3">
+    <div className="space-y-2.5">
+      <div className="grid grid-cols-3 gap-2">
         <InfoPanel title="模式" value={planningModeLabel(props.plan.planning_mode)} />
         <InfoPanel title="预算" value={formatMoney(props.plan.budget)} />
         <InfoPanel title="最大亏损" value={formatMoney(props.plan.max_loss)} />
       </div>
-      <div className="rounded-md border border-border bg-background p-4">
+      <div className="rounded-lg border border-border bg-background p-3">
         <ReadableMarkdown text={narrative} />
       </div>
+    </div>
+  );
+}
+
+function InfoPanel(props: { title: string; value: string }): JSX.Element {
+  return (
+    <div className="rounded-lg border border-border bg-background p-2.5 text-center">
+      <div className="text-[11px] text-muted-foreground">{props.title}</div>
+      <div className="mt-0.5 font-mono text-sm font-semibold">{props.value}</div>
     </div>
   );
 }
@@ -765,28 +514,22 @@ function BudgetView(props: { plan: BudgetPlanDto }): JSX.Element {
 function ReadableMarkdown(props: { text: string }): JSX.Element {
   const lines = sanitizeMarkdown(props.text).split("\n");
   return (
-    <div className="space-y-3 text-sm leading-7 text-foreground">
+    <div className="space-y-2 text-xs leading-6 text-foreground">
       {lines.map((line, index) => {
         const trimmed = line.trim();
         if (!trimmed) return null;
-        if (trimmed.startsWith("### ")) {
+        if (trimmed.startsWith("### ") || trimmed.startsWith("## ")) {
+          const clean = trimmed.replace(/^#{2,3}\s+/, "");
           return (
-            <h4 key={index} className="pt-1 text-base font-semibold leading-6">
-              {renderInline(trimmed.slice(4))}
-            </h4>
-          );
-        }
-        if (trimmed.startsWith("## ")) {
-          return (
-            <h4 key={index} className="pt-1 text-base font-semibold leading-6">
-              {renderInline(trimmed.slice(3))}
+            <h4 key={index} className="pt-1 text-sm font-semibold">
+              {renderInline(clean)}
             </h4>
           );
         }
         if (trimmed.startsWith("- ")) {
           return (
-            <p key={index} className="pl-3 text-muted-foreground">
-              <span className="mr-2 text-primary">-</span>
+            <p key={index} className="pl-2 text-muted-foreground">
+              <span className="mr-1.5 text-primary">-</span>
               {renderInline(trimmed.slice(2))}
             </p>
           );
@@ -797,17 +540,18 @@ function ReadableMarkdown(props: { text: string }): JSX.Element {
   );
 }
 
-function SourceHealthList(props: {
-  items: SourceHealthDto[];
-  maxClassName: string;
-}): JSX.Element {
+function SourceHealthList(props: { items: SourceHealthDto[] }): JSX.Element {
   if (props.items.length === 0) {
-    return <MutedText>还没有数据源检查记录。</MutedText>;
+    return (
+      <p className="py-4 text-center text-xs text-muted-foreground">
+        还没有数据源检查记录。
+      </p>
+    );
   }
   return (
-    <div className={cn("space-y-2 overflow-auto pr-1", props.maxClassName)}>
+    <div className="space-y-2">
       {props.items.map((item) => (
-        <div key={item.id} className="rounded-md border border-border bg-background p-3">
+        <div key={item.id} className="rounded-lg border border-border bg-background p-2.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="font-medium">{item.source_name}</div>
             <div className="flex gap-1">
@@ -815,8 +559,8 @@ function SourceHealthList(props: {
               <StatusPill label={sourceStatusLabel(item.status)} />
             </div>
           </div>
-          <div className="mt-2 text-sm text-muted-foreground">{item.message}</div>
-          <div className="mt-2 text-xs text-muted-foreground">
+          <div className="mt-1 text-muted-foreground">{item.message}</div>
+          <div className="mt-1 text-[11px] text-muted-foreground">
             覆盖率 {(item.field_coverage * 100).toFixed(0)}% · 失败率{" "}
             {(item.failure_rate * 100).toFixed(0)}% · {formatTime(item.fetched_at)}
           </div>
@@ -828,19 +572,19 @@ function SourceHealthList(props: {
 
 function EmptyState(props: { busy: boolean; onSync: () => void }): JSX.Element {
   return (
-    <div className="rounded-md border border-border bg-card p-8 text-center">
-      <CalendarDays className="mx-auto h-8 w-8 text-primary" />
-      <h3 className="mt-3 text-lg font-semibold">还没有世界杯赛程</h3>
-      <p className="mx-auto mt-2 max-w-lg text-sm text-muted-foreground">
-        先同步 2026 世界杯 104 场比赛骨架，再对单场比赛获取赛前情报、生成模拟和预算模拟。
+    <div className="rounded-xl border border-border bg-card p-6 text-center shadow-sm">
+      <CalendarDays className="mx-auto h-8 w-8 text-primary" aria-hidden />
+      <h3 className="mt-2 text-base font-semibold">还没有世界杯赛程</h3>
+      <p className="mx-auto mt-1 max-w-md text-xs text-muted-foreground">
+        先同步 2026 世界杯赛程，再按 3 步生成单场情报、比赛模拟和预算方案。
       </p>
       <button
         type="button"
         onClick={props.onSync}
         disabled={props.busy}
-        className="mt-4 inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
+        className="mt-3 inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-60"
       >
-        <RefreshCw className="h-4 w-4" />
+        <RefreshCw className="h-3.5 w-3.5" aria-hidden />
         同步世界杯赛程
       </button>
     </div>
@@ -849,18 +593,14 @@ function EmptyState(props: { busy: boolean; onSync: () => void }): JSX.Element {
 
 function StatusPill(props: { label: string }): JSX.Element {
   return (
-    <span className="inline-flex items-center rounded bg-secondary px-2 py-0.5 text-[11px] text-secondary-foreground">
+    <span className="inline-flex items-center rounded bg-secondary px-2 py-0.5 text-[10px] text-secondary-foreground">
       {props.label}
     </span>
   );
 }
 
-function MutedText(props: { children: ReactNode }): JSX.Element {
-  return <p className="text-sm text-muted-foreground">{props.children}</p>;
-}
-
 function matchTitle(match: WorldCupMatchDto): string {
-  return `${match.home_team} 对阵 ${match.away_team}`;
+  return `${match.home_team} VS ${match.away_team}`;
 }
 
 function sourceLevelLabel(value: string): string {

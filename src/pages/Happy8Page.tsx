@@ -2,16 +2,21 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
   ChevronUp,
+  Edit3,
+  HelpCircle,
   RefreshCw,
   Save,
   ShieldCheck,
   Sparkles,
+  Ticket,
   Trash2,
   Wallet,
+  X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
+import { RecommendationPanel } from "@/components/RecommendationPanel";
 import {
   evaluateTicketQuality,
   generateJackpotRows,
@@ -26,14 +31,60 @@ import {
 } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 
+type DigitalGame = "kl8" | "ssq" | "dlt";
+
 const BUDGET_STORAGE_KEY = "lottery-lab.kl8-monthly-budget.v1";
+const DRAFT_STORAGE_KEY = "lottery-lab.kl8-draft.v1";
+const HAPPY8_POOL = Array.from({ length: 80 }, (_, idx) => idx + 1);
+const COUNT_OPTIONS = Array.from({ length: 10 }, (_, idx) => idx + 1);
 
 function loadMonthlyBudget(): number {
   try {
     const val = Number(window.localStorage.getItem(BUDGET_STORAGE_KEY));
-    return Number.isFinite(val) && val >= 20 ? Math.round(val) : 300;
+    return Number.isFinite(val) && val >= 20 && val <= 10000
+      ? Math.round(val)
+      : 100;
   } catch {
-    return 300;
+    return 100;
+  }
+}
+
+function restoreDraftRows(): number[][] {
+  try {
+    const raw = JSON.parse(
+      window.localStorage.getItem(DRAFT_STORAGE_KEY) ?? "null",
+    );
+    if (
+      !Array.isArray(raw) ||
+      raw.length === 0 ||
+      raw.length > MAX_HAPPY8_BATCH
+    ) {
+      return [];
+    }
+    const valid = raw.every(
+      (row) =>
+        Array.isArray(row) &&
+        row.length === 10 &&
+        new Set(row).size === 10 &&
+        row.every((n) => Number.isInteger(n) && n >= 1 && n <= 80),
+    );
+    return valid
+      ? (raw as number[][]).map((row) => [...row].sort((a, b) => a - b))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistDraftRows(rows: number[][]): void {
+  try {
+    if (rows.length > 0) {
+      window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(rows));
+    } else {
+      window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors in restricted webviews.
   }
 }
 
@@ -59,38 +110,98 @@ function makeUuid(): string {
   });
 }
 
+function parseGameParam(raw: string | null): DigitalGame {
+  if (raw === "ssq" || raw === "dlt") return raw;
+  return "kl8";
+}
+
 export function Happy8Page(): JSX.Element {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeGame = parseGameParam(searchParams.get("game"));
+
+  const switchGame = (next: DigitalGame) => {
+    setSearchParams(next === "kl8" ? {} : { game: next }, { replace: true });
+  };
+
+  return (
+    <div className="space-y-3">
+      {/* 顶部分段切换器：统一快乐8、双色球、大乐透入口 */}
+      <div className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-card p-1 shadow-sm">
+        {(
+          [
+            ["kl8", "快乐8 · 选十"],
+            ["ssq", "双色球"],
+            ["dlt", "大乐透"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => switchGame(key)}
+            className={cn(
+              "min-h-[38px] rounded-lg px-2 py-1.5 text-xs font-semibold transition sm:text-sm",
+              activeGame === key
+                ? "bg-[#5457d6] text-white shadow-sm"
+                : "text-muted-foreground hover:bg-secondary",
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {activeGame === "kl8" ? (
+        <Happy8Workbench />
+      ) : (
+        <RecommendationPanel lotteryType={activeGame} />
+      )}
+    </div>
+  );
+}
+
+function Happy8Workbench(): JSX.Element {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
-  const [draftRows, setDraftRows] = useState<number[][]>([]);
-  const [customCount, setCustomCount] = useState<number>(10);
+  const [draftRows, setDraftRows] = useState<number[][]>(() => restoreDraftRows());
+  const [strategyWeight, setStrategyWeight] = useState<0 | 1>(0);
+  const [selectedCount, setSelectedCount] = useState<number>(() => {
+    const initial = restoreDraftRows();
+    return initial.length >= 1 && initial.length <= 10 ? initial.length : 1;
+  });
   const [recentOpen, setRecentOpen] = useState<boolean>(false);
   const [countdown, setCountdown] = useState<string>("--:--:--");
   const [monthlyBudget, setMonthlyBudget] = useState<number>(() => loadMonthlyBudget());
-  const [editingBudget, setEditingBudget] = useState<boolean>(false);
+  const [budgetModalOpen, setBudgetModalOpen] = useState<boolean>(false);
   const [budgetInput, setBudgetInput] = useState<string>(() => String(loadMonthlyBudget()));
+  const [rulesModalOpen, setRulesModalOpen] = useState<boolean>(false);
+  const [editingRowIndex, setEditingRowIndex] = useState<number | null>(null);
+  const [editingNumbers, setEditingNumbers] = useState<number[]>([]);
   const [toast, setToast] = useState<string>("");
 
   const showToast = (msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast((prev) => (prev === msg ? "" : prev)), 4000);
+    window.setTimeout(() => setToast((prev) => (prev === msg ? "" : prev)), 4500);
   };
+
+  useEffect(() => {
+    persistDraftRows(draftRows);
+  }, [draftRows]);
 
   const salesQuery = useQuery({
     queryKey: ["kl8", "sales"],
     queryFn: kl8CurrentSales,
     staleTime: 45_000,
-    retry: 1,
+    retry: 0,
   });
 
   const ledgerQuery = useQuery({
     queryKey: ["kl8", "ledger"],
     queryFn: kl8GetLedger,
     staleTime: 15_000,
+    retry: 0,
   });
 
-  // Initial background sync if no draws yet
   useEffect(() => {
     const drawCount = Object.keys(ledgerQuery.data?.draws ?? {}).length;
     if (ledgerQuery.isSuccess && drawCount === 0) {
@@ -112,7 +223,7 @@ export function Happy8Page(): JSX.Element {
       await Promise.allSettled([kl8SyncDraws(120), salesQuery.refetch()]);
       await queryClient.invalidateQueries({ queryKey: ["kl8"] });
     },
-    onSuccess: () => showToast("已刷新当期期号与官方开奖"),
+    onSuccess: () => showToast("已刷新销售期号和最近开奖"),
     onError: (err) => showToast(String(err)),
   });
 
@@ -125,7 +236,10 @@ export function Happy8Page(): JSX.Element {
       .slice(0, 5);
   }, [ledgerQuery.data?.draws]);
 
-  const latestDrawNumbers = recentDraws[0]?.numbers ?? [];
+  const latestDrawNumbers = useMemo(
+    () => recentDraws[0]?.numbers ?? [],
+    [recentDraws],
+  );
 
   const sameIssueSavedRows = useMemo(() => {
     if (!currentIssue) return [];
@@ -143,71 +257,61 @@ export function Happy8Page(): JSX.Element {
     const curYm = ymFmt.format(new Date());
     return (ledgerQuery.data?.bets ?? []).reduce((sum, b) => {
       if (!b.time) return sum;
-      return ymFmt.format(new Date(b.time)) === curYm ? sum + b.rows.length * 2 : sum;
+      return ymFmt.format(new Date(b.time)) === curYm
+        ? sum + b.rows.length * 2
+        : sum;
     }, 0);
   }, [ledgerQuery.data?.bets]);
 
-  const pickFresh = (count: number) => {
-    try {
-      const rows = generateJackpotRows(count, sameIssueSavedRows, {
-        smallPrizeWeight: 0,
-        antiPopularity: true,
-        recentDraw: latestDrawNumbers,
-      });
-      setCustomCount(count);
-      setDraftRows(rows);
-    } catch (err) {
-      showToast((err as Error).message);
-    }
-  };
-
   const appendBatch = (count: number) => {
-    const room = MAX_HAPPY8_BATCH - draftRows.length;
-    if (room <= 0) {
-      showToast(`单次方案最多累加 ${MAX_HAPPY8_BATCH} 注`);
+    if (!Number.isInteger(count) || count < 1 || count > 10) {
+      showToast("请选择 1 至 10 注");
       return;
     }
-    const toAdd = Math.min(count, room);
+    const room = MAX_HAPPY8_BATCH - draftRows.length;
+    if (count > room) {
+      showToast(`单次待保存方案最多累计 ${MAX_HAPPY8_BATCH} 注，请先保存后再继续机选`);
+      return;
+    }
     try {
       const additions = generateJackpotRows(
-        toAdd,
+        count,
         [...sameIssueSavedRows, ...draftRows],
         {
-          smallPrizeWeight: 0,
+          smallPrizeWeight: strategyWeight,
           antiPopularity: true,
           recentDraw: latestDrawNumbers,
         },
       );
-      setDraftRows((prev) => [...prev, ...additions]);
-    } catch (err) {
-      showToast((err as Error).message);
-    }
-  };
+      const nextRows = [...draftRows, ...additions];
+      setDraftRows(nextRows);
 
-  const reoptimizeAll = () => {
-    if (!draftRows.length) {
-      pickFresh(customCount);
-      return;
-    }
-    pickFresh(draftRows.length);
-  };
-
-  useEffect(() => {
-    if (draftRows.length === 0) {
-      try {
-        setDraftRows(
-          generateJackpotRows(5, [], {
-            smallPrizeWeight: 0,
-            antiPopularity: true,
-          }),
-        );
-        setCustomCount(5);
-      } catch {
-        // ignore initial seed error
+      if (!currentIssue) {
+        showToast("号码已生成，联网后自动匹配销售期号；可稍后重新优化");
+      } else if (currentMonthSpent + 2 * nextRows.length > monthlyBudget) {
+        showToast(`本月累计将超出预算（${monthlyBudget} 元），请理性控制投入`);
+      } else if (2 * nextRows.length > 20) {
+        showToast(`本次方案已达 ${2 * nextRows.length} 元，请注意理性控制投入`);
       }
+    } catch (err) {
+      showToast(`生成失败：${(err as Error).message}`);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  };
+
+  const reoptimizeDraft = (weight = strategyWeight) => {
+    if (draftRows.length < 2) return;
+    try {
+      const rows = generateJackpotRows(draftRows.length, sameIssueSavedRows, {
+        smallPrizeWeight: weight,
+        antiPopularity: true,
+        recentDraw: latestDrawNumbers,
+      });
+      setDraftRows(rows);
+      showToast("已按当前已载入记录与防撞号策略重新优化");
+    } catch (err) {
+      showToast(`重新优化失败：${(err as Error).message}`);
+    }
+  };
 
   const chanceSummary = useMemo(
     () => (draftRows.length ? jackpotChanceText(draftRows, sameIssueSavedRows) : ""),
@@ -232,139 +336,246 @@ export function Happy8Page(): JSX.Element {
     },
     onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: ["kl8"] });
-      showToast(
-        saved.synced
-          ? `已保存 ${saved.rows.length} 注并同步至云端账本`
-          : `已保存 ${saved.rows.length} 注到本地账本`,
-      );
       setDraftRows([]);
+      persistDraftRows([]);
+      navigate(`/records?open=happy8:${encodeURIComponent(saved.id)}&share=1`);
     },
-    onError: (err) => showToast(String(err)),
+    onError: (err) => showToast(`数据库保存失败：${String(err)}`),
   });
 
-  const projectedSpent = currentMonthSpent + draftRows.length * 2;
+  const openManualEdit = (index: number) => {
+    const target = draftRows[index];
+    if (!target) return;
+    setEditingRowIndex(index);
+    setEditingNumbers([...target].sort((a, b) => a - b));
+  };
+
+  const toggleEditBall = (num: number) => {
+    setEditingNumbers((prev) => {
+      if (prev.includes(num)) {
+        return prev.filter((item) => item !== num);
+      }
+      if (prev.length >= 10) {
+        showToast("每注选十固定为 10 个号码，请先取消一个");
+        return prev;
+      }
+      return [...prev, num].sort((a, b) => a - b);
+    });
+  };
+
+  const draftCost = draftRows.length * 2;
+  const projectedSpent = currentMonthSpent + draftCost;
   const overBudget = projectedSpent > monthlyBudget;
+  const budgetWarn = overBudget || draftCost > 20;
 
   return (
-    <div className="space-y-4">
-      {/* 顶部当期期号与倒计时横幅 */}
-      <section className="rounded-xl bg-gradient-to-br from-[#2b436c] to-[#4c52c8] p-4 text-white shadow-md">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold tracking-wider text-white/80 uppercase">
-            福彩快乐8 · 选十工作台
-          </span>
+    <div className="space-y-3 pb-20 md:pb-24">
+      {/* 卡片 1：原版顶部渐变期号卡 + 最近开奖对照 */}
+      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#5457d6] to-[#7a3fe0] p-4 text-white shadow-[0_8px_20px_-6px_rgba(84,87,214,0.5)]">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -right-8 -top-11 h-36 w-36 rounded-full bg-white/10"
+        />
+        <div className="relative z-10 flex items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-widest text-white/90 uppercase">
+            <span className="h-0.5 w-4 rounded bg-white/85" aria-hidden />
+            快乐8 · 选十
+          </div>
           <button
             type="button"
             onClick={() => refreshMutation.mutate()}
             disabled={refreshMutation.isPending}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-white/15 px-3 py-1 text-xs font-medium text-white transition hover:bg-white/25 disabled:opacity-50"
+            aria-label="刷新销售期号和最近开奖"
+            className="grid h-[34px] w-[34px] place-items-center rounded-[10px] border border-white/20 bg-white/15 text-white transition hover:bg-white/25 disabled:opacity-50"
           >
             <RefreshCw
-              className={cn("h-3.5 w-3.5", refreshMutation.isPending && "animate-spin")}
+              className={cn("h-4 w-4", refreshMutation.isPending && "animate-spin")}
               aria-hidden
             />
-            刷新期号
           </button>
         </div>
 
-        <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2">
-          <div className="font-mono text-xl font-bold">
-            {currentIssue ? `第 ${currentIssue} 期` : "期号读取中（可先存草稿）"}
-          </div>
-          <div className="inline-flex items-baseline gap-1.5 rounded-full bg-black/25 px-3 py-1 text-xs">
-            <span className="text-white/80">距截止</span>
-            <strong className="font-mono text-sm font-bold text-amber-200">
-              {countdown}
-            </strong>
-          </div>
-        </div>
-
-        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/75">
-          <span>
-            数据源：{salesQuery.data?.source ?? "本地就绪"}
-            {ledgerQuery.data?.cloud_connected ? " · 云端D1已连接" : " · 本地离线可用"}
+        <div className="relative z-10 mt-2 flex flex-wrap items-center justify-between gap-2">
+          <span className="font-mono text-[19px] font-bold tracking-tight">
+            {currentIssue
+              ? `销售期 ${currentIssue}期`
+              : salesQuery.isLoading
+                ? "正在获取当前销售期…"
+                : "销售期号暂未取得"}
           </span>
-          <button
-            type="button"
-            onClick={() => setRecentOpen((v) => !v)}
-            aria-expanded={recentOpen}
-            className="inline-flex min-h-[32px] items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-medium text-white"
-          >
-            {recentDraws[0] ? `上期 ${recentDraws[0].issue}` : "近期开奖"}
-            {recentOpen ? (
-              <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+          <span className="inline-flex items-baseline gap-1.5 rounded-full border border-white/20 bg-black/25 px-2.5 py-1 text-[11.5px] text-white/90">
+            {countdown === "00:00:00" && currentIssue ? (
+              <span>已停售 · 等待新期号</span>
             ) : (
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+              <>
+                <span>距截止</span>
+                <strong className="font-mono text-base font-bold text-[#ffe0c2]">
+                  {countdown}
+                </strong>
+              </>
             )}
-          </button>
+          </span>
         </div>
 
-        {recentOpen && (
-          <div className="mt-3 space-y-2.5 border-t border-white/20 pt-3">
-            {recentDraws.length === 0 ? (
-              <p className="text-xs text-white/80">暂无本地开奖缓存，点右上角「刷新期号」拉取。</p>
-            ) : (
-              recentDraws.slice(0, 3).map((d) => (
-                <div key={d.issue} className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px] text-white/85">
-                    <span className="font-mono font-semibold">第 {d.issue} 期</span>
-                    <span>{d.date}</span>
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {d.numbers.map((num) => (
-                      <span
-                        key={num}
-                        className="grid h-6 w-6 place-items-center rounded-full bg-white/15 font-mono text-[11px] font-bold text-white"
-                      >
-                        {String(num).padStart(2, "0")}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              ))
-            )}
+        <p className="relative z-10 mt-1.5 text-[11.5px] text-white/85">
+          {salesQuery.data?.sale_end_time
+            ? `截止 ${salesQuery.data.sale_end_time.slice(11, 16)} · 官方期号`
+            : "点刷新按钮重试，仍可先生成号码"}
+        </p>
+
+        <div className="relative z-10 mt-3 border-t border-white/20 pt-2.5">
+          <div className="flex items-center justify-between text-xs font-semibold text-white/90">
+            <span>最近开奖 · 对照参考</span>
+            <button
+              type="button"
+              onClick={() => setRecentOpen((v) => !v)}
+              aria-expanded={recentOpen}
+              className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/20 px-3 py-1 text-[11.5px] font-semibold text-white transition hover:bg-white/30"
+            >
+              {recentOpen ? "收起" : "展开"}
+              {recentOpen ? (
+                <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+              )}
+            </button>
           </div>
-        )}
+
+          {recentOpen && (
+            <div className="mt-2.5 space-y-2.5">
+              {recentDraws.length === 0 ? (
+                <p className="text-xs text-white/80">
+                  开奖数据暂未取得，点右上角刷新可重试。
+                </p>
+              ) : (
+                recentDraws.slice(0, 3).map((d) => (
+                  <div key={d.issue} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-semibold text-white/90">
+                      <span className="font-mono">{d.issue}期</span>
+                      <span className="font-normal text-white/75">{d.date}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {d.numbers.map((num) => (
+                        <span
+                          key={num}
+                          className="grid h-7 w-7 place-items-center rounded-full border border-white/20 bg-white/15 font-mono text-[11.5px] font-bold text-white"
+                        >
+                          {String(num).padStart(2, "0")}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
       </section>
 
-      {/* 组合覆盖机选控制卡 */}
-      <section className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-sm">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-semibold">选十组合覆盖机选</h2>
-            <p className="text-xs text-muted-foreground">
-              最大化多注覆盖上限 optimum(n)，同时规避生日号/连号撞车分奖
-            </p>
+      {/* 卡片 2：原版机选号码控制台（1/5/10 快捷 + 自选注数 + 生成方案累加 + 预算条） */}
+      <section
+        id="machineControls"
+        className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-sm"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-bold tracking-tight">机选号码</h2>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const nextWeight: 0 | 1 = strategyWeight === 0 ? 1 : 0;
+                setStrategyWeight(nextWeight);
+                if (draftRows.length >= 2) {
+                  reoptimizeDraft(nextWeight);
+                }
+              }}
+              className={cn(
+                "inline-flex min-h-[30px] items-center gap-1 rounded-lg border px-2.5 text-[11.5px] font-semibold transition",
+                strategyWeight === 1
+                  ? "border-[#5457d6] bg-[#eeeffc] text-[#5457d6]"
+                  : "border-border bg-card text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Sparkles className="h-3 w-3" aria-hidden />
+              {strategyWeight === 0 ? "防撞号优先" : "兼顾小奖"}
+            </button>
+
+            {draftRows.length >= 2 && (
+              <button
+                type="button"
+                onClick={() => reoptimizeDraft()}
+                disabled={saveMutation.isPending}
+                className="min-h-[30px] rounded-lg border border-border bg-card px-2.5 text-xs font-semibold text-foreground transition hover:bg-secondary disabled:opacity-50"
+              >
+                重新优化
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setDraftRows([]);
+                persistDraftRows([]);
+              }}
+              disabled={draftRows.length === 0 || saveMutation.isPending}
+              className="min-h-[30px] rounded-lg border border-border bg-card px-2.5 text-xs font-semibold text-foreground transition hover:bg-secondary disabled:opacity-45"
+            >
+              清空
+            </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-2.5">
-          {[1, 5, 10].map((n) => (
-            <button
-              key={n}
-              type="button"
-              onClick={() => pickFresh(n)}
-              className={cn(
-                "flex min-h-[60px] flex-col items-center justify-center rounded-xl border px-2 py-2 transition active:scale-[0.98]",
-                draftRows.length === n
-                  ? "border-primary bg-primary/10 text-primary"
-                  : "border-border bg-background text-foreground",
-              )}
-            >
-              <strong className="font-mono text-xl font-bold">{n}</strong>
-              <span className="text-[11px] text-muted-foreground">机选 {n} 注</span>
-            </button>
-          ))}
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          机选目标为同一期至少一注十中十，并自动优选低撞号组合（分散 1–31 生日号、避开长连号与规律图形）。
+        </p>
+
+        <div className="grid grid-cols-3 gap-2.5" role="group" aria-label="快捷注数">
+          {[1, 5, 10].map((n) => {
+            const pressed = selectedCount === n;
+            return (
+              <button
+                key={n}
+                type="button"
+                aria-pressed={pressed}
+                onClick={() => setSelectedCount(n)}
+                className={cn(
+                  "flex min-h-[64px] flex-col items-center justify-center gap-0.5 rounded-[13px] border-[1.5px] px-2 py-2 transition active:scale-[0.97]",
+                  pressed
+                    ? "border-[#5457d6] bg-[#eeeffc] shadow-[0_4px_14px_-6px_rgba(84,87,214,0.45)]"
+                    : "border-border bg-muted/40 hover:border-[#5457d6]/60",
+                )}
+              >
+                <b className="font-mono text-[22px] font-bold leading-none text-[#5457d6]">
+                  {n}
+                </b>
+                <span
+                  className={cn(
+                    "text-[11.5px] font-semibold",
+                    pressed ? "text-[#5457d6]" : "text-muted-foreground",
+                  )}
+                >
+                  注 · {n * 2} 元
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex items-center gap-2">
-          <select
-            aria-label="自定义注数"
-            value={customCount}
-            onChange={(e) => setCustomCount(Number(e.target.value))}
-            className="w-24 rounded-lg border border-border bg-background px-2.5 py-2 text-sm font-medium"
+          <label
+            htmlFor="kl8-count"
+            className="shrink-0 text-xs font-medium text-foreground/80"
           >
-            {[1, 2, 3, 5, 8, 10, 15, 20, 30, 50].map((n) => (
+            自选注数
+          </label>
+          <select
+            id="kl8-count"
+            aria-label="机选注数"
+            value={selectedCount}
+            onChange={(e) => setSelectedCount(Number(e.target.value))}
+            className="min-h-[44px] w-[88px] shrink-0 rounded-xl border border-border bg-background px-2.5 font-mono text-sm font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-[#5457d6]/30"
+          >
+            {COUNT_OPTIONS.map((n) => (
               <option key={n} value={n}>
                 {n} 注
               </option>
@@ -372,29 +583,92 @@ export function Happy8Page(): JSX.Element {
           </select>
           <button
             type="button"
-            onClick={() => appendBatch(customCount)}
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2.5 text-sm font-semibold text-primary-foreground active:scale-[0.99]"
+            onClick={() => appendBatch(selectedCount)}
+            disabled={saveMutation.isPending || draftRows.length >= MAX_HAPPY8_BATCH}
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl bg-gradient-to-br from-[#5457d6] to-[#7a3fe0] px-3 text-sm font-semibold text-white shadow-[0_8px_20px_-6px_rgba(84,87,214,0.5)] transition active:scale-[0.98] disabled:opacity-50"
           >
-            <Sparkles className="h-4 w-4" aria-hidden />
-            累加机选（最多50注）
+            生成方案
           </button>
         </div>
 
-        {chanceSummary && (
-          <div className="rounded-lg border-l-4 border-primary bg-primary/8 px-3 py-2 text-xs leading-relaxed text-foreground">
-            {chanceSummary}
+        <div
+          className={cn(
+            "flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-xs leading-snug",
+            budgetWarn
+              ? "border-amber-400/50 bg-amber-50 text-amber-800"
+              : "border-border bg-muted/40 text-foreground/80",
+          )}
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <Wallet className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span>
+                本月已投{" "}
+                <strong className="font-mono font-bold text-foreground">
+                  {currentMonthSpent}
+                </strong>{" "}
+                /{" "}
+                <strong className="font-mono font-bold text-foreground">
+                  {monthlyBudget}
+                </strong>{" "}
+                元{draftCost > 0 ? `（含待保存共 ${projectedSpent} 元）` : ""}
+              </span>
+            </div>
+            <span
+              className={cn(
+                "mt-0.5 block text-[11px]",
+                budgetWarn ? "text-amber-800/90" : "text-muted-foreground",
+              )}
+            >
+              {overBudget
+                ? "已超出本月预算，建议控制频率、等待派奖或下月再投"
+                : draftCost > 20
+                  ? "当前单次方案超 20 元，常规期固定奖返奖率偏低，建议量力而行"
+                  : "常规期建议 1–2 注控损，派奖或高奖池期可满配 10 注"}
+            </span>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              setBudgetInput(String(monthlyBudget));
+              setBudgetModalOpen(true);
+            }}
+            className="min-h-[30px] shrink-0 rounded-lg bg-[#eeeffc] px-2.5 text-[11.5px] font-semibold text-[#5457d6] transition hover:brightness-95"
+          >
+            设预算
+          </button>
+        </div>
+      </section>
+
+      {/* 卡片 3：原版待保存方案区（保存操作已固定到底部栏，无需向下滚动） */}
+      <section
+        id="machinePlan"
+        className="space-y-2.5 rounded-2xl border border-border bg-card p-4 shadow-sm"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-bold tracking-tight">待保存方案</h2>
+          {draftRows.length > 0 && (
+            <span className="rounded-full bg-[#eeeffc] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#5457d6]">
+              {currentIssue ? `第 ${currentIssue} 期` : "期号待确认"}
+            </span>
+          )}
+        </div>
+
+        {draftRows.length > 0 && chanceSummary && (
+          <p className="rounded-[10px] border-l-[3px] border-[#5457d6] bg-[#eeeffc] px-3 py-2 text-xs leading-relaxed text-foreground">
+            {chanceSummary}
+          </p>
         )}
 
-        {qualitySummary && qualitySummary.summary && (
+        {draftRows.length > 0 && qualitySummary?.summary && (
           <div
             className={cn(
-              "flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium",
+              "flex items-center gap-1.5 rounded-[9px] px-3 py-2 text-xs font-semibold leading-snug",
               qualitySummary.level === "low"
-                ? "bg-emerald-100/80 text-emerald-900"
+                ? "bg-emerald-50 text-emerald-800"
                 : qualitySummary.level === "medium"
-                  ? "bg-amber-100 text-amber-900"
-                  : "bg-red-100 text-red-900",
+                  ? "bg-amber-50 text-amber-800"
+                  : "bg-red-50 text-red-700",
             )}
           >
             <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden />
@@ -402,163 +676,286 @@ export function Happy8Page(): JSX.Element {
           </div>
         )}
 
-        {/* 月度娱乐预算守卫 */}
-        <div
-          className={cn(
-            "rounded-lg border px-3 py-2 text-xs",
-            overBudget
-              ? "border-amber-400 bg-amber-50 text-amber-950"
-              : "border-border bg-background text-muted-foreground",
-          )}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5">
-              <Wallet className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              本月已存 <strong className="font-mono text-foreground">{currentMonthSpent}</strong> /{" "}
-              <strong className="font-mono text-foreground">{monthlyBudget}</strong> 元
-              {overBudget ? "（含本次将超预算，请量力而行）" : ""}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setBudgetInput(String(monthlyBudget));
-                setEditingBudget((v) => !v);
-              }}
-              className="min-h-[30px] rounded-md bg-secondary px-2 py-0.5 text-[11px] font-semibold text-secondary-foreground"
-            >
-              {editingBudget ? "收起" : "设预算"}
-            </button>
-          </div>
-          {editingBudget && (
-            <div className="mt-2 flex items-center gap-2">
-              <input
-                type="number"
-                min={20}
-                max={50000}
-                step={10}
-                value={budgetInput}
-                onChange={(e) => setBudgetInput(e.target.value)}
-                className="w-28 rounded-md border border-border bg-card px-2 py-1 text-sm"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  const v = Math.max(20, Math.round(Number(budgetInput) || 300));
-                  window.localStorage.setItem(BUDGET_STORAGE_KEY, String(v));
-                  setMonthlyBudget(v);
-                  setEditingBudget(false);
-                  showToast(`月度娱乐预算已设为 ${v} 元`);
-                }}
-                className="min-h-[34px] rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground"
-              >
-                保存预算
-              </button>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* 当前候选号码列表 */}
-      <section className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold">
-              当前方案（{draftRows.length} 注 · {draftRows.length * 2} 元）
-            </h2>
-            {sameIssueSavedRows.length > 0 && (
-              <p className="text-[11px] text-muted-foreground">
-                本期账本已存 {sameIssueSavedRows.length} 注，机选时已自动联合错开覆盖
-              </p>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={reoptimizeAll}
-              className="min-h-[34px] rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-secondary"
-            >
-              重新优化
-            </button>
-            <button
-              type="button"
-              onClick={() => setDraftRows([])}
-              disabled={draftRows.length === 0}
-              className="min-h-[34px] rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground disabled:opacity-50"
-            >
-              清空
-            </button>
-          </div>
-        </div>
-
         {draftRows.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-border py-8 text-center text-xs text-muted-foreground">
-            点击上方「机选 1/5/10 注」或「累加机选」生成选十方案
+          <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border py-8 text-center text-xs text-muted-foreground">
+            <Ticket className="h-7 w-7 text-muted-foreground/60" aria-hidden />
+            <span className="leading-relaxed">
+              还没有号码
+              <br />
+              选好注数后，点「生成方案」即可机选并累加
+            </span>
           </div>
         ) : (
           <div className="space-y-2">
             {draftRows.map((row, idx) => (
               <div
                 key={`${idx}-${row.join("-")}`}
-                className="rounded-lg border border-border bg-background p-2.5"
+                className="space-y-2 rounded-xl border border-border bg-muted/35 px-3 py-2.5"
               >
-                <div className="mb-1.5 flex items-center justify-between text-xs">
-                  <span className="font-mono font-semibold text-primary">
-                    第 {String(idx + 1).padStart(2, "0")} 注
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-mono font-bold text-[#5457d6]">
+                    第 {idx + 1} 注
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setDraftRows((prev) => prev.filter((_, i) => i !== idx))}
-                    className="inline-flex min-h-[28px] items-center gap-1 rounded px-1.5 text-[11px] text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                  >
-                    <Trash2 className="h-3 w-3" aria-hidden />
-                    移除
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => openManualEdit(idx)}
+                      className="inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground transition hover:bg-secondary hover:text-foreground"
+                    >
+                      <Edit3 className="h-3 w-3" aria-hidden />
+                      微调
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDraftRows((prev) => prev.filter((_, i) => i !== idx))}
+                      aria-label={`删除第 ${idx + 1} 注`}
+                      className="inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2 text-xs font-semibold text-muted-foreground transition hover:bg-red-50 hover:text-red-600"
+                    >
+                      <Trash2 className="h-3 w-3" aria-hidden />
+                      删除
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-10 gap-1">
                   {row.map((num) => (
-                    <span
+                    <b
                       key={num}
-                      className="grid aspect-square w-full place-items-center rounded-full border border-border bg-card font-mono text-[11px] font-bold text-foreground sm:text-xs"
+                      className="grid aspect-square w-full place-items-center rounded-full border border-border bg-card font-mono text-[11px] font-bold text-foreground shadow-[0_1px_2px_rgba(20,23,32,0.05)] sm:text-xs"
                     >
                       {String(num).padStart(2, "0")}
-                    </span>
+                    </b>
                   ))}
                 </div>
               </div>
             ))}
           </div>
         )}
+      </section>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-          <div className="text-xs text-muted-foreground">
-            合计 <strong className="font-mono text-sm text-foreground">{draftRows.length}</strong> 注 ·{" "}
-            <strong className="font-mono text-sm text-primary">{draftRows.length * 2} 元</strong>
+      <div className="flex justify-center pt-1">
+        <button
+          type="button"
+          id="rulesOpen"
+          onClick={() => setRulesModalOpen(true)}
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-[#5457d6] hover:bg-[#eeeffc]"
+        >
+          <HelpCircle className="h-3.5 w-3.5" aria-hidden />
+          选号规则与使用说明
+        </button>
+      </div>
+
+      {/* 固定吸底操作栏：始终在底部导航栏上方，无需下滑即可点击保存 */}
+      <footer
+        id="selectionFooter"
+        className="fixed inset-x-3 bottom-[calc(64px+env(safe-area-inset-bottom,0px))] z-30 mx-auto flex min-h-[58px] max-w-2xl items-center justify-between gap-3 rounded-2xl border border-border bg-card/95 px-4 py-2 shadow-[0_12px_32px_-10px_rgba(10,12,20,0.32)] backdrop-blur md:bottom-4 md:left-[calc(14rem+1.5rem)] md:right-6"
+      >
+        <div className="flex items-baseline gap-3.5 text-xs text-muted-foreground">
+          <div>
+            <strong className="font-mono text-lg font-bold text-foreground">
+              {draftRows.length}
+            </strong>{" "}
+            注
           </div>
-          <div className="flex items-center gap-2">
+          <div>
+            <strong className="font-mono text-lg font-bold text-[#5457d6]">
+              {draftCost} 元
+            </strong>
+          </div>
+        </div>
+
+        {draftRows.length === 0 ? (
+          <button
+            type="button"
+            onClick={() => appendBatch(selectedCount)}
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#5457d6] to-[#7a3fe0] px-5 text-sm font-semibold text-white shadow-[0_8px_20px_-6px_rgba(84,87,214,0.5)] transition active:scale-[0.98]"
+          >
+            生成 {selectedCount} 注
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => saveMutation.mutate()}
+            disabled={saveMutation.isPending}
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-br from-[#5457d6] to-[#7a3fe0] px-5 text-sm font-semibold text-white shadow-[0_8px_20px_-6px_rgba(84,87,214,0.5)] transition active:scale-[0.98] disabled:opacity-50"
+          >
+            <Save className="h-4 w-4" aria-hidden />
+            {saveMutation.isPending ? "保存中…" : "保存记录"}
+          </button>
+        )}
+      </footer>
+
+      {/* 单注 80 球手动微调抽屉 */}
+      {editingRowIndex !== null && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
+          <div className="flex max-h-[88dvh] w-full max-w-lg flex-col rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl">
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <div>
+                <h3 className="text-base font-bold">
+                  微调第 {editingRowIndex + 1} 注号码
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  已选 <strong className="font-mono text-[#5457d6]">{editingNumbers.length}</strong> / 10 个（01–80）
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingRowIndex(null)}
+                aria-label="关闭微调弹窗"
+                className="rounded-lg border border-border p-1.5"
+              >
+                <X className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
+
+            <div className="my-3 grid grid-cols-8 gap-1.5 overflow-y-auto pr-1">
+              {HAPPY8_POOL.map((num) => {
+                const selected = editingNumbers.includes(num);
+                return (
+                  <button
+                    key={num}
+                    type="button"
+                    onClick={() => toggleEditBall(num)}
+                    className={cn(
+                      "grid min-h-[38px] place-items-center rounded-lg border font-mono text-xs font-bold transition",
+                      selected
+                        ? "border-[#5457d6] bg-[#5457d6] text-white"
+                        : "border-border bg-background text-foreground",
+                    )}
+                  >
+                    {String(num).padStart(2, "0")}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex gap-2 border-t border-border pt-3">
+              <button
+                type="button"
+                onClick={() => setEditingRowIndex(null)}
+                className="min-h-[40px] flex-1 rounded-lg border border-border text-xs font-medium"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={editingNumbers.length !== 10}
+                onClick={() => {
+                  const idx = editingRowIndex;
+                  const sorted = [...editingNumbers].sort((a, b) => a - b);
+                  setDraftRows((prev) => prev.map((r, i) => (i === idx ? sorted : r)));
+                  setEditingRowIndex(null);
+                  showToast(`已更新第 ${idx + 1} 注号码`);
+                }}
+                className="min-h-[40px] flex-1 rounded-lg bg-[#5457d6] text-xs font-semibold text-white disabled:opacity-50"
+              >
+                完成微调 ({editingNumbers.length}/10)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 设预算弹窗 */}
+      {budgetModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const parsed = Math.round(Number(budgetInput));
+              if (!Number.isFinite(parsed) || parsed < 20 || parsed > 10000) {
+                showToast("请输入 20 至 10000 元的预算");
+                return;
+              }
+              window.localStorage.setItem(BUDGET_STORAGE_KEY, String(parsed));
+              setMonthlyBudget(parsed);
+              setBudgetModalOpen(false);
+              showToast(`已更新月度预算为 ${parsed} 元`);
+            }}
+            className="w-full max-w-xs space-y-3 rounded-2xl bg-card p-4 shadow-2xl"
+          >
+            <h3 className="text-base font-bold">月度娱乐预算</h3>
+            <p className="text-xs text-muted-foreground">
+              设置每月快乐8预算上限。超出预算或单次超过 20 元时仅温和提醒，不限制正常机选与保存。
+            </p>
+            <label className="block text-xs text-muted-foreground">
+              每月预算上限（元）
+              <input
+                type="number"
+                min={20}
+                max={10000}
+                step={10}
+                required
+                value={budgetInput}
+                onChange={(e) => setBudgetInput(e.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
+              />
+            </label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setBudgetModalOpen(false)}
+                className="min-h-[38px] flex-1 rounded-lg border border-border text-xs font-medium"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="min-h-[38px] flex-1 rounded-lg bg-[#5457d6] text-xs font-semibold text-white"
+              >
+                保存预算
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* 选号规则与使用说明弹窗 */}
+      {rulesModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
+          <div className="flex max-h-[85dvh] w-full max-w-lg flex-col rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl">
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <h3 className="text-base font-bold">选号规则与使用说明</h3>
+              <button
+                type="button"
+                onClick={() => setRulesModalOpen(false)}
+                aria-label="关闭选号规则"
+                className="rounded-lg border border-border p-1.5"
+              >
+                <X className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
+            <div className="my-3 space-y-2.5 overflow-y-auto pr-1 text-xs leading-relaxed text-muted-foreground">
+              <p>
+                每期从 80 个号码中开出 20 个。任意一注固定的 10 个号全中的概率都约为 1 / 8,911,711。
+              </p>
+              <p>
+                同一期从零机选 1–8 注时，各注号码完全错开。9–10 注时用齐 80 个号，每个号最多用两次，每两注最多共用一个号。两种安排都让至少一注十中十的概率达到该注数的上限。
+              </p>
+              <p>
+                在严格保持头奖覆盖上限不变的等价解中，算法会自动优选低撞号风险组合：均摊 1–31 生日号、避开长连号、同尾集中与等差规律图形，并温和避开上期过度重号，以降低中头奖时与他人平分奖池的风险。
+              </p>
+              <p>
+                追加时会参考已载入的同一期记录，兼容时延续最优构造；期号待确认时单独计算本次方案，获取期号后可点「重新优化」重算。
+              </p>
+              <p>
+                10 注共 20 元，最优组合的头奖概率仍约为 1 / 891,171。请以彩票终端实际出票和官方开奖公告为准。
+              </p>
+            </div>
             <button
               type="button"
-              onClick={() => navigate("/records")}
-              className="rounded-lg border border-border px-3 py-2 text-xs font-medium"
+              onClick={() => setRulesModalOpen(false)}
+              className="min-h-[40px] w-full rounded-xl bg-[#5457d6] text-xs font-semibold text-white"
             >
-              查看账本 ({ledgerQuery.data?.bets.length ?? 0})
-            </button>
-            <button
-              type="button"
-              onClick={() => saveMutation.mutate()}
-              disabled={draftRows.length === 0 || saveMutation.isPending}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50"
-            >
-              <Save className="h-4 w-4" aria-hidden />
-              {saveMutation.isPending ? "保存中…" : "保存方案"}
+              知道了
             </button>
           </div>
         </div>
-      </section>
+      )}
 
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-full bg-foreground px-4 py-2 text-xs font-medium text-background shadow-lg md:bottom-6"
+          className="fixed bottom-[calc(132px+env(safe-area-inset-bottom,0px))] left-1/2 z-50 w-max max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-full bg-foreground px-4 py-2 text-center text-xs font-medium text-background shadow-lg md:bottom-24"
         >
           {toast}
         </div>

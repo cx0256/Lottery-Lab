@@ -1,12 +1,11 @@
 import { getVersion } from "@tauri-apps/api/app";
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import { useEffect, useState } from "react";
 import {
-  FlaskConical,
-  LayoutDashboard,
   Settings,
   Sparkles,
   Trophy,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -14,20 +13,53 @@ import { cn } from "@/lib/utils";
 type NavItem = {
   to: string;
   label: string;
+  mobileTitle: string;
   desktopLabel: string;
   icon: LucideIcon;
 };
 
 const NAV_ITEMS: readonly NavItem[] = [
-  { to: "/", label: "快乐8", desktopLabel: "快乐8 · 选十", icon: Sparkles },
-  { to: "/football", label: "竞彩AI", desktopLabel: "竞彩足球 & AI", icon: Trophy },
-  { to: "/ssq-dlt", label: "双色大乐", desktopLabel: "双色球 & 大乐透", icon: LayoutDashboard },
-  { to: "/records", label: "账本回测", desktopLabel: "统一账本 & 回测", icon: FlaskConical },
-  { to: "/settings", label: "设置", desktopLabel: "云同步 & 设置", icon: Settings },
+  {
+    to: "/",
+    label: "选号",
+    mobileTitle: "数字选号",
+    desktopLabel: "数字选号 · 快乐8/双色/大乐",
+    icon: Sparkles,
+  },
+  {
+    to: "/football",
+    label: "足彩",
+    mobileTitle: "足球竞彩",
+    desktopLabel: "足球竞彩 & AI",
+    icon: Trophy,
+  },
+  {
+    to: "/records",
+    label: "账本",
+    mobileTitle: "统一账本",
+    desktopLabel: "统一账本 & 回测",
+    icon: Wallet,
+  },
+  {
+    to: "/settings",
+    label: "设置",
+    mobileTitle: "系统设置",
+    desktopLabel: "云同步 & 设置",
+    icon: Settings,
+  },
 ];
+
+function resolveMobileTitle(pathname: string): string {
+  const matched = NAV_ITEMS.find((item) =>
+    item.to === "/" ? pathname === "/" : pathname.startsWith(item.to),
+  );
+  return matched?.mobileTitle ?? "数字选号";
+}
 
 export function Sidebar(): JSX.Element {
   const [version, setVersion] = useState<string>("");
+  const { pathname } = useLocation();
+  const mobileTitle = resolveMobileTitle(pathname);
 
   useEffect(() => {
     let active = true;
@@ -45,16 +77,16 @@ export function Sidebar(): JSX.Element {
 
   return (
     <>
-      {/* 手机端吸顶标题栏 */}
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-border bg-card/90 px-4 py-2.5 backdrop-blur md:hidden">
-        <div>
-          <h1 className="text-base font-semibold tracking-tight">选号簿 · Lottery Lab</h1>
-          <p className="text-[11px] text-muted-foreground">
-            快乐8 · 竞彩AI · 双色球 · 大乐透全能台
-          </p>
+      {/* 手机端精简吸顶标题栏 */}
+      <header className="sticky top-0 z-30 flex h-12 items-center justify-between border-b border-border bg-card/95 px-4 backdrop-blur md:hidden">
+        <div className="flex items-center gap-2">
+          <h1 className="text-base font-bold tracking-tight">{mobileTitle}</h1>
+          <span className="text-[11px] font-medium text-muted-foreground">
+            Lottery Lab
+          </span>
         </div>
         <span className="rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-secondary-foreground">
-          {version ? `v${version}` : "全能版"}
+          {version ? `v${version}` : "手机版"}
         </span>
       </header>
 
@@ -90,10 +122,10 @@ export function Sidebar(): JSX.Element {
         </div>
       </aside>
 
-      {/* 手机端底部 5 宫格固定标签栏 */}
+      {/* 手机端底部 4 宫格固定标签栏 */}
       <nav
         aria-label="底部导航"
-        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-border bg-card/95 px-1 pb-[env(safe-area-inset-bottom,0px)] pt-1 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] backdrop-blur md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-border bg-card/95 px-2 pb-[env(safe-area-inset-bottom,0px)] pt-1 shadow-[0_-4px_16px_rgba(0,0,0,0.06)] backdrop-blur md:hidden"
       >
         {NAV_ITEMS.map((item) => (
           <NavLink
@@ -102,7 +134,7 @@ export function Sidebar(): JSX.Element {
             end={item.to === "/"}
             className={({ isActive }) =>
               cn(
-                "flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[11px] transition-colors",
+                "flex min-h-[52px] flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[11px] transition-colors",
                 isActive
                   ? "bg-primary/12 font-semibold text-primary"
                   : "text-muted-foreground active:bg-secondary",

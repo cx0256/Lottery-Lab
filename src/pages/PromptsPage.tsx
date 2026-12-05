@@ -45,7 +45,11 @@ const RUNTIME_PROMPT_PREVIEW = `每次生成推荐时，系统会自动把以下
 
 模型必须只返回 JSON，并且 selected_id 必须来自候选池；最终号码由本地按候选 ID 回填和校验。`;
 
-export function PromptsPage(): JSX.Element {
+export function PromptsPage({
+  embedded = false,
+}: {
+  embedded?: boolean;
+}): JSX.Element {
   const queryClient = useQueryClient();
   const promptsQuery = useQuery({
     queryKey: ["prompts"],
@@ -85,13 +89,15 @@ export function PromptsPage(): JSX.Element {
   const rows = promptsQuery.data ?? [];
 
   return (
-    <div className="space-y-5">
-      <header>
-        <h2 className="text-2xl font-semibold tracking-tight">提示词</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          自定义智能选号角色的系统提示。保存后下一次推荐即生效。
-        </p>
-      </header>
+    <div className="space-y-4">
+      {!embedded && (
+        <header>
+          <h2 className="text-2xl font-semibold tracking-tight">提示词</h2>
+          <p className="mt-2 text-sm text-muted-foreground">
+            自定义智能选号角色的系统提示。保存后下一次推荐即生效。
+          </p>
+        </header>
+      )}
 
       <section className="space-y-2 rounded-lg border border-border bg-card/40 p-4">
         <header>
