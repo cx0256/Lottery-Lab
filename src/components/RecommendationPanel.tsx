@@ -44,6 +44,7 @@ import {
   type LlmCandidatePayload,
   type RecommendationOutput,
 } from "@/lib/ipc";
+import { LotteryBall } from "@/components/ui/Ball";
 import { formatError } from "@/lib/errors";
 import { toneLabel } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -181,16 +182,23 @@ export function RecommendationPanel({
   const latestDraw = recentDraws[0] ?? null;
 
   return (
-    <div className="space-y-4 pb-20 md:pb-24">
-      {/* 顶部单行期号与近期开奖条 */}
-      <section className="rounded-xl bg-gradient-to-br from-brand to-brand-strong p-4 text-white shadow-brand">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <span className="text-[11px] font-semibold tracking-wider text-white/75 uppercase">
-              {lotteryType === "ssq" ? "福彩双色球 · 智能选号" : "体彩大乐透 · 智能选号"}
+    <div className="space-y-4 pb-28 md:pb-24">
+      {/* 开奖大厅：最新开奖号码 + 往期开奖 */}
+      <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-card">
+        <div className="flex items-center justify-between gap-2 border-b border-border/70 px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <span className="grid h-8 w-8 place-items-center rounded-xl bg-brand-soft text-brand">
+              <Sparkles className="h-4 w-4" aria-hidden />
             </span>
-            <div className="mt-1 font-mono text-lg font-bold">
-              {latestDraw ? `最新开奖第 ${latestDraw.issue} 期` : "历史期号本地就绪"}
+            <div className="leading-tight">
+              <h2 className="text-[15px] font-bold tracking-tight">
+                {lotteryType === "ssq" ? "双色球 · 开奖大厅" : "大乐透 · 开奖大厅"}
+              </h2>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                {lotteryType === "ssq"
+                  ? "每周二、四、日 21:15 开奖"
+                  : "每周一、三、六 21:25 开奖"}
+              </p>
             </div>
           </div>
 
@@ -199,9 +207,9 @@ export function RecommendationPanel({
               type="button"
               onClick={() => setRecentOpen((v) => !v)}
               aria-expanded={recentOpen}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white/15 px-2.5 text-xs font-medium text-white"
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-border bg-background px-2.5 text-xs font-semibold text-foreground"
             >
-              近期开奖
+              往期
               {recentOpen ? (
                 <ChevronUp className="h-3.5 w-3.5" aria-hidden />
               ) : (
@@ -213,53 +221,78 @@ export function RecommendationPanel({
               onClick={() => syncMutation.mutate()}
               disabled={syncMutation.isPending}
               aria-label="同步历史开奖"
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white/15 px-2.5 text-xs font-medium text-white disabled:opacity-50"
+              className="grid h-9 w-9 place-items-center rounded-xl border border-border bg-background text-foreground disabled:opacity-50"
             >
               <RefreshCw
-                className={cn("h-3.5 w-3.5", syncMutation.isPending && "animate-spin")}
+                className={cn("h-4 w-4", syncMutation.isPending && "animate-spin")}
                 aria-hidden
               />
-              同步
             </button>
           </div>
         </div>
 
+        <div className="px-4 py-3.5">
+          {latestDraw ? (
+            <>
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-foreground">
+                  第 <span className="font-mono text-brand">{latestDraw.issue}</span> 期开奖
+                </span>
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  {latestDraw.draw_date}
+                </span>
+              </div>
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                {(lotteryType === "ssq"
+                  ? latestDraw.numbers.red ?? []
+                  : latestDraw.numbers.front ?? []
+                ).map((n) => (
+                  <LotteryBall key={`p-${n}`} value={n} tone="red" size="md" />
+                ))}
+                <span className="px-0.5 font-mono text-xs text-muted-foreground">+</span>
+                {(lotteryType === "ssq"
+                  ? latestDraw.numbers.blue ?? []
+                  : latestDraw.numbers.back ?? []
+                ).map((n) => (
+                  <LotteryBall key={`s-${n}`} value={n} tone="blue" size="md" />
+                ))}
+              </div>
+            </>
+          ) : (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {drawsQuery.isError
+                ? "网页预览模式暂不连本地数据库；真机 APK 会自动同步近 300 期官方开奖。"
+                : "暂无本地开奖缓存，点右上角刷新或直接生成时会自动补齐。"}
+            </p>
+          )}
+        </div>
+
         {recentOpen && (
-          <div className="mt-3 space-y-2 border-t border-white/20 pt-3">
-            {recentDraws.length === 0 ? (
-              <p className="text-xs text-white/80">
-                {drawsQuery.isError
-                  ? "网页预览模式暂不连本地数据库；真机 APK 会自动同步近 300 期官方开奖。"
-                  : "暂无本地开奖缓存，点右上角「同步」或直接生成时会自动补齐。"}
-              </p>
+          <div className="space-y-2.5 border-t border-border/70 bg-muted/30 px-4 py-3">
+            {recentDraws.slice(1).length === 0 ? (
+              <p className="text-xs text-muted-foreground">暂无更多往期开奖记录。</p>
             ) : (
-              recentDraws.slice(0, 3).map((draw) => (
-                <div key={draw.id} className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px] text-white/80">
-                    <span className="font-mono font-semibold">第 {draw.issue} 期</span>
-                    <span>{draw.draw_date}</span>
+              recentDraws.slice(1).map((draw) => (
+                <div key={draw.id} className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-mono font-semibold text-foreground">
+                      第 {draw.issue} 期
+                    </span>
+                    <span className="font-mono text-muted-foreground">{draw.draw_date}</span>
                   </div>
                   <div className="flex flex-wrap gap-1">
-                    {(lotteryType === "ssq" ? draw.numbers.red ?? [] : draw.numbers.front ?? []).map(
-                      (n) => (
-                        <span
-                          key={`p-${n}`}
-                          className="grid h-6 w-6 place-items-center rounded-full bg-rose-500/90 font-mono text-[11px] font-bold text-white"
-                        >
-                          {String(n).padStart(2, "0")}
-                        </span>
-                      ),
-                    )}
-                    {(lotteryType === "ssq" ? draw.numbers.blue ?? [] : draw.numbers.back ?? []).map(
-                      (n) => (
-                        <span
-                          key={`s-${n}`}
-                          className="grid h-6 w-6 place-items-center rounded-full bg-sky-500/90 font-mono text-[11px] font-bold text-white"
-                        >
-                          {String(n).padStart(2, "0")}
-                        </span>
-                      ),
-                    )}
+                    {(lotteryType === "ssq"
+                      ? draw.numbers.red ?? []
+                      : draw.numbers.front ?? []
+                    ).map((n) => (
+                      <LotteryBall key={`p-${n}`} value={n} tone="red" size="xs" />
+                    ))}
+                    {(lotteryType === "ssq"
+                      ? draw.numbers.blue ?? []
+                      : draw.numbers.back ?? []
+                    ).map((n) => (
+                      <LotteryBall key={`s-${n}`} value={n} tone="blue" size="xs" />
+                    ))}
                   </div>
                 </div>
               ))
@@ -269,7 +302,7 @@ export function RecommendationPanel({
       </section>
 
       {/* 结构化参数点选卡 */}
-      <section className="space-y-4 rounded-xl border border-border bg-card p-4 shadow-sm">
+      <section className="space-y-4 rounded-2xl border border-border bg-card p-4 shadow-card">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold">选号参数设置</h2>
@@ -285,7 +318,7 @@ export function RecommendationPanel({
               className={cn(
                 "min-h-[34px] shrink-0 rounded-full border px-3 text-xs font-semibold transition",
                 dltAdditional
-                  ? "border-primary bg-primary/12 text-primary"
+                  ? "border-brand bg-brand-soft text-brand"
                   : "border-border bg-background text-muted-foreground",
               )}
             >
@@ -306,9 +339,9 @@ export function RecommendationPanel({
                   type="button"
                   onClick={() => setSelectedBudgetId(opt.id)}
                   className={cn(
-                    "flex min-h-[54px] flex-col items-center justify-center rounded-xl border px-1 py-1.5 text-center transition active:scale-[0.98]",
+                    "flex min-h-[56px] flex-col items-center justify-center rounded-xl border-2 px-1 py-1.5 text-center transition active:scale-[0.98]",
                     active
-                      ? "border-primary bg-primary/10 text-primary"
+                      ? "border-brand bg-brand-soft text-brand"
                       : "border-border bg-background text-foreground",
                   )}
                 >
@@ -336,7 +369,7 @@ export function RecommendationPanel({
                   className={cn(
                     "min-h-[38px] rounded-lg border px-2 py-1.5 text-xs font-semibold transition",
                     active
-                      ? "border-foreground bg-foreground text-background"
+                      ? "border-brand bg-brand text-white shadow-sm"
                       : "border-border bg-background text-muted-foreground",
                   )}
                 >
@@ -440,7 +473,7 @@ export function RecommendationPanel({
           type="button"
           onClick={() => generateMutation.mutate({ text: effectiveRequest, explore: false })}
           disabled={generateMutation.isPending || saveMutation.isPending}
-          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition hover:bg-primary/90 disabled:opacity-60"
+          className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-brand to-brand-strong px-4 py-2.5 text-sm font-bold text-white shadow-brand transition active:scale-[0.99] disabled:opacity-60"
         >
           <Sparkles className="h-4 w-4" aria-hidden />
           {generateMutation.isPending ? "正在分析历史并生成…" : "生成候选号码"}
@@ -455,7 +488,7 @@ export function RecommendationPanel({
 
       {/* 生成候选结果卡片 */}
       {draftProposal && (
-        <section className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-sm">
+        <section className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-card">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-base font-semibold">
@@ -583,7 +616,7 @@ export function TicketBallsView({
   }
 
   return (
-    <div className="space-y-2 rounded-lg border border-border bg-background p-3">
+    <div className="space-y-2 rounded-xl border border-border bg-muted/30 p-3.5">
       {isDanTuo ? (
         <div className="space-y-2 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">

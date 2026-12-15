@@ -18,6 +18,7 @@ import {
   Search,
   WalletCards,
   Wifi,
+  Sparkles,
 } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import type { LucideIcon } from "lucide-react";
@@ -81,7 +82,7 @@ const PROVIDER_PRESETS: {
   { value: "custom", label: "Custom", baseUrl: "", model: "" },
 ];
 
-const FIELD_CLASS = "rounded-md border border-border bg-background px-2.5 py-1.5 text-sm";
+const FIELD_CLASS = "min-h-[42px] rounded-xl border border-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground/70 focus:outline-none focus:ring-2 focus:ring-brand/25";
 
 type LlmFormState = {
   provider: string;
@@ -336,17 +337,22 @@ export function SettingsPage(): JSX.Element {
 
       {/* 2. 通用大模型设置卡 */}
       <form
-        className="space-y-4 rounded-xl border border-border bg-card p-4 shadow-sm"
+        className="space-y-4 rounded-2xl border border-border bg-card p-4 shadow-card"
         onSubmit={(event) => {
           event.preventDefault();
           saveMutation.mutate(buildInput());
         }}
       >
-        <div>
-          <h2 className="text-base font-semibold">通用 AI 模型设置</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            用于双色球、大乐透与世界杯分析，密钥仅保存于本机。
-          </p>
+        <div className="flex items-center gap-2.5">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand">
+            <Sparkles className="h-4 w-4" aria-hidden />
+          </span>
+          <div className="leading-tight">
+            <h2 className="text-[15px] font-bold tracking-tight">通用 AI 模型设置</h2>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              用于双色球、大乐透与世界杯分析，密钥仅保存于本机
+            </p>
+          </div>
         </div>
 
         <div className="grid gap-3 md:grid-cols-2">
@@ -488,7 +494,7 @@ export function SettingsPage(): JSX.Element {
                 form.baseUrl.trim().length === 0 ||
                 form.model.trim().length === 0
               }
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium hover:bg-accent disabled:opacity-50"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-border bg-background px-3.5 text-xs font-semibold text-foreground hover:bg-secondary disabled:opacity-50"
             >
               {connectionMutation.isPending ? (
                 <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -500,7 +506,7 @@ export function SettingsPage(): JSX.Element {
             <button
               type="submit"
               disabled={busy}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-60"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-gradient-to-br from-brand to-brand-strong px-4 text-xs font-bold text-white shadow-brand disabled:opacity-60"
             >
               <Save className="h-3.5 w-3.5" aria-hidden />
               保存设置
@@ -511,7 +517,7 @@ export function SettingsPage(): JSX.Element {
 
       {/* 3. 高级实验配置折叠手风琴 */}
       <section className="space-y-2.5">
-        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+        <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-card">
           <button
             type="button"
             onClick={() => setWorldCupOpen((v) => !v)}
@@ -574,7 +580,7 @@ export function SettingsPage(): JSX.Element {
                 type="button"
                 disabled={busy}
                 onClick={() => saveMutation.mutate(buildInput())}
-                className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg bg-primary text-xs font-semibold text-primary-foreground"
+                className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-br from-brand to-brand-strong text-xs font-bold text-white shadow-brand"
               >
                 <Save className="h-3.5 w-3.5" aria-hidden />
                 保存分场景模型配置
@@ -583,7 +589,7 @@ export function SettingsPage(): JSX.Element {
           )}
         </div>
 
-        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+        <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-card">
           <button
             type="button"
             onClick={() => setPromptsOpen((v) => !v)}
@@ -941,29 +947,43 @@ function CloudBridgeCard(): JSX.Element {
   const showInputs = !connected || editingConn;
 
   return (
-    <section className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-sm">
+    <section className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-card">
       <div className="flex items-start justify-between gap-2">
-        <div>
-          <h2 className="flex items-center gap-1.5 text-base font-semibold">
-            <Cloud className="h-4 w-4 text-primary" aria-hidden />
-            Cloudflare 云端账本与 AI 同步
-          </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {connected
-              ? statusQuery.data?.last_sync_at
-                ? `已连接 · 最近同步 ${statusQuery.data.last_sync_at}`
-                : "已连接云端 D1 数据库与 AI 队列"
-              : "未绑定时全部功能可在本地 SQLite 独立运行"}
-          </p>
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand">
+            <Cloud className="h-4 w-4" aria-hidden />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-[15px] font-bold leading-tight tracking-tight">
+              云端同步
+              <span className="ml-1.5 text-[11px] font-medium text-muted-foreground">
+                Cloudflare D1 · AI 队列
+              </span>
+            </h2>
+            <p className="mt-1 break-words text-[11px] leading-snug text-muted-foreground">
+              {connected
+                ? statusQuery.data?.last_sync_at
+                  ? `已连接 · 最近同步 ${statusQuery.data.last_sync_at}`
+                  : "已连接云端 D1 数据库与 AI 队列"
+                : "未绑定时全部功能可在本地 SQLite 独立运行"}
+            </p>
+          </div>
         </div>
         <span
           className={cn(
-            "shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+            "inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold",
             connected
-              ? "bg-emerald-100 text-emerald-900"
+              ? "bg-emerald-50 text-emerald-700"
               : "bg-secondary text-muted-foreground",
           )}
         >
+          <span
+            className={cn(
+              "h-1.5 w-1.5 rounded-full",
+              connected ? "bg-emerald-500" : "bg-muted-foreground/50",
+            )}
+            aria-hidden
+          />
           {connected ? "已连接" : "纯本地"}
         </span>
       </div>
@@ -998,7 +1018,7 @@ function CloudBridgeCard(): JSX.Element {
         </div>
       )}
 
-      {notice && <p className="text-xs font-medium text-primary">{notice}</p>}
+      {notice && <p className="rounded-xl bg-brand-soft px-3 py-2 text-xs font-medium leading-snug text-brand">{notice}</p>}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         {connected && (
@@ -1018,7 +1038,7 @@ function CloudBridgeCard(): JSX.Element {
                 type="button"
                 onClick={() => disconnectMutation.mutate()}
                 disabled={disconnectMutation.isPending}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-destructive/40 px-3 text-xs font-medium text-destructive"
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-destructive/30 bg-background px-3 text-xs font-semibold text-destructive"
               >
                 <Link2Off className="h-3.5 w-3.5" aria-hidden />
                 断开
@@ -1027,7 +1047,7 @@ function CloudBridgeCard(): JSX.Element {
                 type="button"
                 onClick={() => syncMutation.mutate()}
                 disabled={syncMutation.isPending}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-gradient-to-br from-brand to-brand-strong px-3.5 text-xs font-bold text-white shadow-brand disabled:opacity-60"
               >
                 <RefreshCw
                   className={cn("h-3.5 w-3.5", syncMutation.isPending && "animate-spin")}
@@ -1043,10 +1063,10 @@ function CloudBridgeCard(): JSX.Element {
               onClick={() => connectMutation.mutate()}
               disabled={connectMutation.isPending || !credential.trim()}
               className={cn(
-                "inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-4 text-xs font-semibold disabled:opacity-50",
+                "inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-4 text-xs font-bold disabled:opacity-50",
                 connected
                   ? "border border-border bg-secondary text-foreground"
-                  : "bg-primary text-primary-foreground",
+                  : "bg-gradient-to-br from-brand to-brand-strong text-white shadow-brand",
               )}
             >
               <Cloud className="h-3.5 w-3.5" aria-hidden />

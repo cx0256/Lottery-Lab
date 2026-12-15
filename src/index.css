@@ -4,42 +4,46 @@
 
 @layer base {
   :root {
-    --background: 42 52% 96%;
-    --foreground: 224 28% 16%;
+    --background: 220 24% 96%;
+    --foreground: 222 35% 13%;
 
-    --card: 42 68% 99%;
-    --card-foreground: 224 28% 16%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 35% 13%;
 
-    --primary: 213 42% 31%;
-    --primary-foreground: 42 70% 98%;
+    --primary: 239 61% 58%;
+    --primary-foreground: 0 0% 100%;
 
-    --secondary: 42 36% 90%;
-    --secondary-foreground: 224 28% 20%;
+    --secondary: 220 20% 93%;
+    --secondary-foreground: 222 30% 18%;
 
-    --muted: 42 34% 91%;
-    --muted-foreground: 220 13% 43%;
+    --muted: 220 20% 94%;
+    --muted-foreground: 220 12% 46%;
 
-    --accent: 203 46% 90%;
-    --accent-foreground: 213 42% 24%;
+    --accent: 239 70% 95%;
+    --accent-foreground: 239 55% 42%;
 
-    --destructive: 0 70% 45%;
-    --destructive-foreground: 42 70% 98%;
+    --destructive: 0 72% 48%;
+    --destructive-foreground: 0 0% 100%;
 
-    --border: 38 27% 82%;
-    --input: 38 27% 82%;
-    --ring: 213 42% 31%;
+    --border: 220 16% 89%;
+    --input: 220 16% 88%;
+    --ring: 239 61% 58%;
 
-    /* 品牌主色（原 #5457d6 / #7a3fe0 / #eeeffc） */
+    /* 品牌主色 */
     --brand: 239 61% 58%;
     --brand-strong: 262 72% 56%;
-    --brand-soft: 236 70% 96%;
+    --brand-soft: 236 75% 96%;
     --brand-foreground: 0 0% 100%;
 
-    --success: 160 84% 30%;
+    --success: 158 74% 34%;
     --success-foreground: 0 0% 100%;
 
     --warning: 32 95% 44%;
     --warning-foreground: 0 0% 100%;
+
+    /* 中奖/收益强调色（红） */
+    --win: 352 78% 50%;
+    --win-soft: 352 90% 96%;
 
     --radius: 0.5rem;
   }

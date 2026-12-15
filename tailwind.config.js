@@ -52,6 +52,10 @@ export default {
           DEFAULT: "hsl(var(--warning))",
           foreground: "hsl(var(--warning-foreground))",
         },
+        win: {
+          DEFAULT: "hsl(var(--win))",
+          soft: "hsl(var(--win-soft))",
+        },
       },
       borderRadius: {
         lg: "var(--radius)",
@@ -82,6 +86,7 @@ export default {
       },
       boxShadow: {
         brand: "0 8px 20px -6px hsl(var(--brand) / 0.5)",
+        card: "0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 24px -18px rgba(15, 23, 42, 0.28)",
         sheet: "0 -12px 32px -12px rgba(10, 12, 20, 0.35)",
       },
     },

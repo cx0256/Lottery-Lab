@@ -2,16 +2,21 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   BarChart3,
+  CalendarDays,
   CheckCircle2,
   CheckSquare,
+  CircleDot,
   Cloud,
   Copy,
   Download,
   Edit3,
   MoreHorizontal,
+  Plus,
   RefreshCw,
   Share2,
+  Sparkles,
   Trash2,
+  Trophy,
   Upload,
   X,
 } from "lucide-react";
@@ -116,6 +121,34 @@ function isRecommendationWon(
   );
 }
 
+function dateGroupLabel(ts: number): string {
+  if (!ts) return "日期未知";
+  const d = new Date(ts);
+  const now = new Date();
+  const startOf = (x: Date) =>
+    new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((startOf(now) - startOf(d)) / 86_400_000);
+  if (diff === 0) return "今天";
+  if (diff === 1) return "昨天";
+  return d.getFullYear() === now.getFullYear()
+    ? `${d.getMonth() + 1}月${d.getDate()}日`
+    : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+function dateGroupSub(ts: number): string {
+  if (!ts) return "";
+  const weekday = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][
+    new Date(ts).getDay()
+  ];
+  return weekday ?? "";
+}
+
+function formatClock(ts: number): string {
+  if (!ts) return "--:--";
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
 export function LedgerHubPage(): JSX.Element {
   const [searchParams, setSearchParams] = useSearchParams();
   const isStatsView = searchParams.get("view") === "stats";
@@ -182,12 +215,12 @@ function StatsAndBacktestsView({ onBack }: { onBack: () => void }): JSX.Element 
         </span>
       </div>
 
-      <section className="rounded-xl border border-border bg-card p-4 shadow-sm">
+      <section className="rounded-2xl border border-border bg-card p-4 shadow-card">
         <div className="mb-2 flex items-center justify-between text-xs">
-          <strong className="font-semibold">近 6 个月快乐8收支趋势</strong>
+          <strong className="text-sm font-bold">近 6 个月快乐8收支趋势</strong>
           <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
             <span className="inline-flex items-center gap-1">
-              <i className="inline-block h-2 w-2 rounded-sm bg-primary" /> 投入
+              <i className="inline-block h-2 w-2 rounded-sm bg-brand" /> 投入
             </span>
             <span className="inline-flex items-center gap-1">
               <i className="inline-block h-2 w-2 rounded-sm bg-emerald-600" /> 奖金
@@ -236,7 +269,7 @@ function StatsAndBacktestsView({ onBack }: { onBack: () => void }): JSX.Element 
                       width={11}
                       height={sh}
                       rx={3}
-                      fill="hsl(var(--primary))"
+                      fill="hsl(var(--brand))"
                     />
                   )}
                   {rh > 0 && (
@@ -514,6 +547,7 @@ function UnifiedLedgerView({
   const stats = useMemo(() => {
     let totalSpent = 0;
     let kl8Returned = 0;
+    let jcReturned = 0;
     let pendingCount = 0;
 
     for (const bet of kl8Bets) {
@@ -530,6 +564,7 @@ function UnifiedLedgerView({
     for (const plan of jcPlans) {
       const s = settleFootballPlan(plan, jcResults);
       totalSpent += s.cost;
+      jcReturned += s.returnAmount ?? 0;
       if (s.state === "pending" || s.state === "review") pendingCount++;
     }
 
@@ -541,12 +576,49 @@ function UnifiedLedgerView({
     return {
       totalSpent,
       kl8Returned,
+      totalReturned: Math.round((kl8Returned + jcReturned) * 100) / 100,
       pendingCount,
       kl8Count: kl8Bets.length,
       jcTotal: jcPlans.length,
       recsCount: recs.length,
+      ssqCount: recs.filter((r) => r.lottery_type === "ssq").length,
+      dltCount: recs.filter((r) => r.lottery_type === "dlt").length,
     };
   }, [kl8Bets, kl8Draws, jcPlans, jcResults, recs, reviewMap]);
+
+  const groupedRows = useMemo(() => {
+    const groups: Array<{
+      key: string;
+      time: number;
+      rows: UnifiedLedgerRow[];
+      spent: number;
+      prize: number;
+    }> = [];
+    const index = new Map<string, (typeof groups)[number]>();
+    for (const row of unifiedRows) {
+      const d = row.time ? new Date(row.time) : null;
+      const key = d
+        ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+        : "unknown";
+      let group = index.get(key);
+      if (!group) {
+        group = { key, time: row.time, rows: [], spent: 0, prize: 0 };
+        index.set(key, group);
+        groups.push(group);
+      }
+      group.rows.push(row);
+      if (row.kind === "happy8") {
+        group.spent += row.bet.rows.length * 2;
+        group.prize += row.kl8Settlement.total;
+      } else if (row.kind === "football") {
+        group.spent += row.jcSettlement.cost;
+        group.prize += row.jcSettlement.returnAmount ?? 0;
+      } else {
+        group.spent += row.rec.stake_amount;
+      }
+    }
+    return groups;
+  }, [unifiedRows]);
 
   const manualKl8Mutation = useMutation({
     mutationFn: async () => {
@@ -621,108 +693,203 @@ function UnifiedLedgerView({
 
   return (
     <div className="space-y-3.5">
-      {/* 4彩种统一统计横幅 */}
-      <section className="rounded-xl bg-gradient-to-br from-brand to-brand-strong p-4 text-white shadow-brand">
-        <div className="grid grid-cols-3 gap-2">
-          <div className="rounded-lg bg-white/15 p-2.5">
-            <strong className="block font-mono text-lg font-bold">{stats.totalSpent}</strong>
-            <small className="text-[11px] text-white/80">总投入(元)</small>
+      {/* 账本总览横幅 */}
+      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-brand to-brand-strong p-4 text-white shadow-brand">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -right-10 -top-12 h-40 w-40 rounded-full bg-white/10"
+        />
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -bottom-16 -left-10 h-36 w-36 rounded-full bg-white/5"
+        />
+        <div className="relative z-10 flex items-start justify-between gap-2">
+          <div>
+            <div className="text-[11px] font-semibold tracking-wide text-white/75">
+              累计投入（元）
+            </div>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="font-mono text-[30px] font-extrabold leading-none tabular-nums">
+                {stats.totalSpent}
+              </span>
+              <span className="text-xs font-medium text-white/75">元</span>
+            </div>
           </div>
-          <div className="rounded-lg bg-white/15 p-2.5">
-            <strong className="block font-mono text-lg font-bold text-amber-200">
-              {stats.kl8Returned}
-            </strong>
-            <small className="text-[11px] text-white/80">快乐8奖金(元)</small>
-          </div>
-          <div className="rounded-lg bg-white/15 p-2.5">
-            <strong className="block font-mono text-lg font-bold">{stats.pendingCount}</strong>
-            <small className="text-[11px] text-white/80">待开奖(笔)</small>
-          </div>
-        </div>
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/20 pt-2 text-[11px] text-white/85">
-          <span>
-            快乐8 {stats.kl8Count} · 竞彩 {stats.jcTotal} · 双色/大乐 {stats.recsCount}
-          </span>
-          <span>
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium text-white/90">
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                kl8AutoSyncing ? "animate-pulse bg-amber-300" : "bg-emerald-300",
+              )}
+              aria-hidden
+            />
             {kl8AutoSyncing
               ? "开奖更新中…"
               : kl8Query.data?.last_sync_at
-                ? `云同步 ${kl8Query.data.last_sync_at.slice(5, 16)}`
+                ? `已同步 ${kl8Query.data.last_sync_at.slice(5, 16)}`
                 : cloudConnected
                   ? "云端已连接"
                   : "本地模式"}
           </span>
         </div>
+
+        <div className="relative z-10 mt-3.5 grid grid-cols-3 gap-2">
+          <div className="rounded-xl bg-white/15 px-3 py-2.5">
+            <div className="text-[11px] text-white/75">累计奖金</div>
+            <div className="mt-1 font-mono text-lg font-bold leading-none tabular-nums text-amber-200">
+              {stats.totalReturned}
+              <span className="ml-0.5 text-[11px] font-medium text-amber-100/80">元</span>
+            </div>
+          </div>
+          <div className="rounded-xl bg-white/15 px-3 py-2.5">
+            <div className="text-[11px] text-white/75">待开奖</div>
+            <div className="mt-1 font-mono text-lg font-bold leading-none tabular-nums">
+              {stats.pendingCount}
+              <span className="ml-0.5 text-[11px] font-medium text-white/75">笔</span>
+            </div>
+          </div>
+          <div className="rounded-xl bg-white/15 px-3 py-2.5">
+            <div className="text-[11px] text-white/75">记录总数</div>
+            <div className="mt-1 font-mono text-lg font-bold leading-none tabular-nums">
+              {stats.kl8Count + stats.jcTotal + stats.recsCount}
+              <span className="ml-0.5 text-[11px] font-medium text-white/75">笔</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="relative z-10 mt-3 flex flex-wrap items-center justify-between gap-1 border-t border-white/15 pt-2.5 text-[11px] text-white/80">
+          <span>
+            快乐8 {stats.kl8Count} · 竞彩 {stats.jcTotal} · 双色/大乐 {stats.recsCount}
+          </span>
+          <span>
+            {stats.pendingCount > 0 ? `还有 ${stats.pendingCount} 笔待开奖` : "全部记录已核对"}
+          </span>
+        </div>
       </section>
 
-      {/* 精简顶操作条：核对开奖 + 统计回测 + 更多管理 */}
-      <div className="flex items-center gap-2">
+      {/* 四宫格快捷操作 */}
+      <div className="grid grid-cols-4 gap-2">
         <button
           type="button"
           onClick={() => syncOfficialMutation.mutate()}
           disabled={syncOfficialMutation.isPending}
-          className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-sm disabled:opacity-60"
+          className="flex flex-col items-center gap-1.5 rounded-2xl border border-border bg-card px-1 py-3 shadow-card transition active:scale-[0.97] disabled:opacity-60"
         >
-          <RefreshCw
-            className={cn("h-3.5 w-3.5", syncOfficialMutation.isPending && "animate-spin")}
-            aria-hidden
-          />
-          {syncOfficialMutation.isPending ? "核对中…" : "核对开奖与赛果"}
+          <span className="grid h-9 w-9 place-items-center rounded-full bg-brand-soft text-brand">
+            <RefreshCw
+              className={cn("h-4 w-4", syncOfficialMutation.isPending && "animate-spin")}
+              aria-hidden
+            />
+          </span>
+          <span className="text-[11px] font-semibold text-foreground">
+            {syncOfficialMutation.isPending ? "核对中…" : "核对开奖"}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate("/")}
+          className="flex flex-col items-center gap-1.5 rounded-2xl border border-border bg-card px-1 py-3 shadow-card transition active:scale-[0.97]"
+        >
+          <span className="grid h-9 w-9 place-items-center rounded-full bg-emerald-50 text-emerald-600">
+            <Plus className="h-4 w-4" aria-hidden />
+          </span>
+          <span className="text-[11px] font-semibold text-foreground">记一笔</span>
         </button>
 
         <button
           type="button"
           onClick={onOpenStats}
-          className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-border bg-card px-3 text-xs font-semibold"
+          className="flex flex-col items-center gap-1.5 rounded-2xl border border-border bg-card px-1 py-3 shadow-card transition active:scale-[0.97]"
         >
-          <BarChart3 className="h-3.5 w-3.5 text-primary" aria-hidden />
-          统计与回测
+          <span className="grid h-9 w-9 place-items-center rounded-full bg-sky-50 text-sky-600">
+            <BarChart3 className="h-4 w-4" aria-hidden />
+          </span>
+          <span className="text-[11px] font-semibold text-foreground">统计回测</span>
         </button>
 
         <button
           type="button"
           onClick={() => setMoreMenuOpen(true)}
           aria-label="更多账本管理"
-          className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-border bg-card px-3 text-xs font-semibold"
+          className="flex flex-col items-center gap-1.5 rounded-2xl border border-border bg-card px-1 py-3 shadow-card transition active:scale-[0.97]"
         >
-          <MoreHorizontal className="h-4 w-4" aria-hidden />
-          更多
+          <span className="grid h-9 w-9 place-items-center rounded-full bg-muted text-muted-foreground">
+            <MoreHorizontal className="h-4 w-4" aria-hidden />
+          </span>
+          <span className="text-[11px] font-semibold text-foreground">更多管理</span>
         </button>
       </div>
 
-      {/* 筛选标签 */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+      {/* 筛选区 */}
+      <div className="space-y-2.5 rounded-2xl border border-border bg-card p-3 shadow-card">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+          {(
+            [
+              ["all", "全部", stats.kl8Count + stats.jcTotal + stats.recsCount],
+              ["happy8", "快乐8", stats.kl8Count],
+              ["football", "竞彩", stats.jcTotal],
+              ["ssq", "双色球", stats.ssqCount],
+              ["dlt", "大乐透", stats.dltCount],
+            ] as const
+          ).map(([k, label, count]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => {
+                setSourceFilter(k);
+                setSelectedKeys([]);
+                setSwipedKey(null);
+              }}
+              className={cn(
+                "inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-medium transition",
+                sourceFilter === k
+                  ? "border-brand bg-brand text-white shadow-sm"
+                  : "border-border bg-background text-muted-foreground",
+              )}
+            >
+              {label}
+              <span
+                className={cn(
+                  "font-mono text-[10px] font-bold",
+                  sourceFilter === k ? "text-white/80" : "text-muted-foreground/80",
+                )}
+              >
+                {count}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="grid flex-1 grid-cols-4 gap-1 rounded-xl bg-muted p-1">
             {(
               [
-                ["all", "全部"],
-                ["happy8", "快乐8"],
-                ["football", "竞彩"],
-                ["ssq", "双色球"],
-                ["dlt", "大乐透"],
+                ["all", "全部状态"],
+                ["won", "已猜中"],
+                ["lost", "未猜中"],
+                ["pending", "待开奖"],
               ] as const
             ).map(([k, label]) => (
               <button
                 key={k}
                 type="button"
                 onClick={() => {
-                  setSourceFilter(k);
+                  setStatusFilter(k);
                   setSelectedKeys([]);
                   setSwipedKey(null);
                 }}
                 className={cn(
-                  "min-h-[32px] shrink-0 rounded-full border px-3 text-xs font-medium",
-                  sourceFilter === k
-                    ? "border-primary bg-primary/12 font-semibold text-primary"
-                    : "border-border bg-card text-muted-foreground",
+                  "min-h-[32px] rounded-lg px-1 text-[11.5px] font-medium transition",
+                  statusFilter === k
+                    ? "bg-card font-semibold text-foreground shadow-sm"
+                    : "text-muted-foreground",
                 )}
               >
                 {label}
               </button>
             ))}
           </div>
-
           {batchEditing && (
             <button
               type="button"
@@ -730,44 +897,15 @@ function UnifiedLedgerView({
                 setBatchEditing(false);
                 setSelectedKeys([]);
               }}
-              className="min-h-[32px] shrink-0 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground"
+              className="min-h-[32px] shrink-0 rounded-lg bg-brand px-3 text-xs font-semibold text-white"
             >
               完成
             </button>
           )}
         </div>
-
-        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-          {(
-            [
-              ["all", "全部状态"],
-              ["won", "已猜中"],
-              ["lost", "未猜中"],
-              ["pending", "待开奖"],
-            ] as const
-          ).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => {
-                setStatusFilter(k);
-                setSelectedKeys([]);
-                setSwipedKey(null);
-              }}
-              className={cn(
-                "min-h-[30px] shrink-0 rounded-full border px-2.5 text-[11px]",
-                statusFilter === k
-                  ? "border-foreground bg-foreground text-background"
-                  : "border-border bg-card text-muted-foreground",
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
       </div>
 
-      {/* 四彩种统一时间轴列表 */}
+      {/* 四彩种统一时间轴列表（按日期分组） */}
       {ledgerError && hasAnyRecords && (
         <ErrorState
           className="py-3"
@@ -803,230 +941,256 @@ function UnifiedLedgerView({
           }
         />
       ) : (
-        <div className={cn("space-y-2.5", batchEditing && "pb-20")}>
-          {unifiedRows.map((row) => {
-            const rowKey = rowKeyOf(row);
-            const isSwiped = !batchEditing && swipedKey === rowKey;
-            const isChecked = selectedKeys.includes(rowKey);
-            const dateStr = row.time
-              ? new Date(row.time).toLocaleDateString("zh-CN", {
-                  month: "2-digit",
-                  day: "2-digit",
-                })
-              : "--/--";
+        <div className={cn("space-y-4", batchEditing && "pb-20")}>
+          {groupedRows.map((group) => (
+            <section key={group.key} className="space-y-2">
+              <div className="flex items-center justify-between gap-2 px-1 text-[11px]">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                  <CalendarDays className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+                  {dateGroupLabel(group.time)}
+                  <span className="font-normal text-muted-foreground">
+                    {dateGroupSub(group.time)}
+                  </span>
+                </span>
+                <span className="font-mono text-muted-foreground">
+                  支出 {group.spent} 元
+                  {group.prize > 0 ? ` · 中奖 ${group.prize} 元` : ""}
+                </span>
+              </div>
 
-            const toggleRowCheck = () => {
-              setSelectedKeys((prev) =>
-                prev.includes(rowKey)
-                  ? prev.filter((k) => k !== rowKey)
-                  : [...prev, rowKey],
-              );
-            };
+              <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-card">
+                {group.rows.map((row, idx) => {
+                  const rowKey = rowKeyOf(row);
+                  const isSwiped = !batchEditing && swipedKey === rowKey;
+                  const isChecked = selectedKeys.includes(rowKey);
+                  const timeStr = formatClock(row.time);
+                  const isWon = row.state === "won";
+                  const isPending = row.state === "pending";
 
-            const onTouchStart = (e: React.TouchEvent) => {
-              if (batchEditing) return;
-              const t = e.touches[0];
-              if (!t) return;
-              swipeStartRef.current = { key: rowKey, x: t.clientX, y: t.clientY };
-            };
+                  const toggleRowCheck = () => {
+                    setSelectedKeys((prev) =>
+                      prev.includes(rowKey)
+                        ? prev.filter((k) => k !== rowKey)
+                        : [...prev, rowKey],
+                    );
+                  };
 
-            const onTouchEnd = (e: React.TouchEvent) => {
-              if (batchEditing || !swipeStartRef.current || swipeStartRef.current.key !== rowKey) {
-                return;
-              }
-              const t = e.changedTouches[0];
-              if (!t) return;
-              const dx = t.clientX - swipeStartRef.current.x;
-              const dy = Math.abs(t.clientY - swipeStartRef.current.y);
-              swipeStartRef.current = null;
-              if (dy > 40) return;
-              if (dx < -42) {
-                setSwipedKey(rowKey);
-              } else if (dx > 30 && swipedKey === rowKey) {
-                setSwipedKey(null);
-              }
-            };
+                  const onTouchStart = (e: React.TouchEvent) => {
+                    if (batchEditing) return;
+                    const t = e.touches[0];
+                    if (!t) return;
+                    swipeStartRef.current = { key: rowKey, x: t.clientX, y: t.clientY };
+                  };
 
-            return (
-              <div
-                key={rowKey}
-                className="relative overflow-hidden rounded-xl border border-border bg-card shadow-sm"
-                onTouchStart={onTouchStart}
-                onTouchEnd={onTouchEnd}
-              >
-                {!batchEditing && (
-                  <button
-                    type="button"
-                    onClick={() => {
+                  const onTouchEnd = (e: React.TouchEvent) => {
+                    if (
+                      batchEditing ||
+                      !swipeStartRef.current ||
+                      swipeStartRef.current.key !== rowKey
+                    ) {
+                      return;
+                    }
+                    const t = e.changedTouches[0];
+                    if (!t) return;
+                    const dx = t.clientX - swipeStartRef.current.x;
+                    const dy = Math.abs(t.clientY - swipeStartRef.current.y);
+                    swipeStartRef.current = null;
+                    if (dy > 40) return;
+                    if (dx < -42) {
+                      setSwipedKey(rowKey);
+                    } else if (dx > 30 && swipedKey === rowKey) {
                       setSwipedKey(null);
-                      setPendingDeleteKeys([rowKey]);
-                    }}
-                    className="absolute inset-y-0 right-0 z-0 flex w-20 flex-col items-center justify-center gap-1 bg-destructive text-xs font-bold text-destructive-foreground"
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden />
-                    删除
-                  </button>
-                )}
+                    }
+                  };
 
-                <div
-                  className={cn(
-                    "relative z-10 flex items-center gap-2 bg-card p-3 transition-transform duration-200",
-                    isSwiped && "-translate-x-20",
-                  )}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isSwiped) {
-                        setSwipedKey(null);
-                        return;
-                      }
-                      if (batchEditing) {
-                        toggleRowCheck();
-                        return;
-                      }
-                      if (row.kind === "happy8") {
-                        setSelectedKl8Bet(row.bet);
-                      } else if (row.kind === "football") {
-                        setSelectedJcPlan(row.plan);
-                      } else {
-                        setSelectedRecItem({ rec: row.rec, review: row.review });
-                      }
-                    }}
-                    className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      {batchEditing && (
-                        <span
-                          aria-hidden
-                          className={cn(
-                            "grid h-5 w-5 shrink-0 place-items-center rounded border text-xs font-bold",
-                            isChecked
-                              ? "border-primary bg-primary text-primary-foreground"
-                              : "border-border bg-background text-transparent",
-                          )}
+                  return (
+                    <div
+                      key={rowKey}
+                      className={cn(
+                        "relative overflow-hidden",
+                        idx > 0 && "border-t border-border/60",
+                      )}
+                      onTouchStart={onTouchStart}
+                      onTouchEnd={onTouchEnd}
+                    >
+                      {!batchEditing && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSwipedKey(null);
+                            setPendingDeleteKeys([rowKey]);
+                          }}
+                          className="absolute inset-y-0 right-0 z-0 flex w-20 flex-col items-center justify-center gap-1 bg-destructive text-xs font-bold text-destructive-foreground"
                         >
-                          ✓
-                        </span>
+                          <Trash2 className="h-4 w-4" aria-hidden />
+                          删除
+                        </button>
                       )}
 
-                      {row.kind === "happy8" ? (
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="rounded bg-primary/12 px-1.5 py-0.5 text-[11px] font-bold text-primary">
-                              快乐8
-                            </span>
-                            <span className="font-mono text-sm font-bold">
-                              {row.bet.issue ? `${row.bet.issue}期` : "草稿·期号待确认"}
-                            </span>
-                          </div>
-                          <div className="font-mono text-xs text-muted-foreground">
-                            {dateStr} · {row.bet.rows.length}注 · {row.bet.rows.length * 2}元
-                          </div>
-                        </div>
-                      ) : row.kind === "football" ? (
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[11px] font-bold text-orange-900">
-                              竞彩
-                            </span>
-                            <span className="font-mono text-sm font-bold">
-                              {row.plan.legs.length === 1
-                                ? "单关"
-                                : `${row.plan.legs.length}串1`}{" "}
-                              · {row.plan.ticket?.multiple ?? row.plan.multiple ?? 1}倍
-                            </span>
-                            {row.plan.ticket && (
-                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-900">
-                                已确认票面
-                              </span>
-                            )}
-                          </div>
-                          <div className="truncate text-xs text-muted-foreground">
-                            {dateStr} · {row.plan.legs.map((l) => l.home).join(" / ")}
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex items-center gap-1.5">
+                      <div
+                        className={cn(
+                          "relative z-10 flex items-center gap-1.5 bg-card py-3 pl-3 pr-2 transition-transform duration-200",
+                          isSwiped && "-translate-x-20",
+                        )}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isSwiped) {
+                              setSwipedKey(null);
+                              return;
+                            }
+                            if (batchEditing) {
+                              toggleRowCheck();
+                              return;
+                            }
+                            if (row.kind === "happy8") {
+                              setSelectedKl8Bet(row.bet);
+                            } else if (row.kind === "football") {
+                              setSelectedJcPlan(row.plan);
+                            } else {
+                              setSelectedRecItem({ rec: row.rec, review: row.review });
+                            }
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                        >
+                          {batchEditing && (
                             <span
+                              aria-hidden
                               className={cn(
-                                "rounded px-1.5 py-0.5 text-[11px] font-bold",
-                                row.kind === "ssq"
-                                  ? "bg-rose-100 text-rose-900"
-                                  : "bg-sky-100 text-sky-900",
+                                "grid h-5 w-5 shrink-0 place-items-center rounded-md border text-xs font-bold",
+                                isChecked
+                                  ? "border-brand bg-brand text-white"
+                                  : "border-border bg-background text-transparent",
                               )}
                             >
-                              {row.kind === "ssq" ? "双色球" : "大乐透"}
+                              ✓
                             </span>
-                            <span className="font-mono text-sm font-bold">
-                              {row.rec.target_issue}期
-                            </span>
-                            <span className="font-mono text-xs text-muted-foreground">
-                              {row.rec.stake_amount}元
-                            </span>
-                          </div>
-                          <div className="truncate font-mono text-xs text-muted-foreground">
-                            {row.rec.ticket_text}
-                          </div>
-                        </div>
-                      )}
-                    </div>
+                          )}
 
-                    <span
-                      className={cn(
-                        "shrink-0 rounded-full px-2.5 py-1 text-xs font-bold",
-                        row.state === "won"
-                          ? "bg-emerald-100 text-emerald-900"
-                          : row.state === "pending"
-                            ? "bg-amber-100 text-amber-900"
-                            : "bg-muted text-muted-foreground",
-                      )}
-                    >
-                      {row.label}
-                    </span>
-                  </button>
+                          {row.kind === "happy8" ? (
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-brand-soft px-1.5 py-0.5 text-[10px] font-bold text-brand">
+                                  <Sparkles className="h-2.5 w-2.5" aria-hidden />
+                                  快乐8
+                                </span>
+                                <span className="truncate font-mono text-[15px] font-bold leading-tight">
+                                  {row.bet.issue ? `${row.bet.issue}期` : "草稿·期号待确认"}
+                                </span>
+                              </div>
+                              <div className="truncate font-mono text-[11.5px] text-muted-foreground">
+                                {timeStr} · {row.bet.rows.length} 注 · 投入{" "}
+                                {row.bet.rows.length * 2} 元
+                              </div>
+                            </div>
+                          ) : row.kind === "football" ? (
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-orange-100 px-1.5 py-0.5 text-[10px] font-bold text-orange-700">
+                                  <Trophy className="h-2.5 w-2.5" aria-hidden />
+                                  竞彩
+                                </span>
+                                <span className="truncate font-mono text-[15px] font-bold leading-tight">
+                                  {row.plan.legs.length === 1
+                                    ? "单关"
+                                    : `${row.plan.legs.length}串1`}{" "}
+                                  · {row.plan.ticket?.multiple ?? row.plan.multiple ?? 1}倍
+                                </span>
+                                {row.plan.ticket && (
+                                  <span className="shrink-0 rounded bg-emerald-100 px-1 py-0.5 text-[10px] font-medium text-emerald-800">
+                                    已确认
+                                  </span>
+                                )}
+                              </div>
+                              <div className="truncate text-[11.5px] text-muted-foreground">
+                                {timeStr} · {row.plan.legs.map((l) => l.home).join(" / ")}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={cn(
+                                    "inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold",
+                                    row.kind === "ssq"
+                                      ? "bg-rose-100 text-rose-700"
+                                      : "bg-sky-100 text-sky-700",
+                                  )}
+                                >
+                                  <CircleDot className="h-2.5 w-2.5" aria-hidden />
+                                  {row.kind === "ssq" ? "双色球" : "大乐透"}
+                                </span>
+                                <span className="truncate font-mono text-[15px] font-bold leading-tight">
+                                  {row.rec.target_issue}期
+                                </span>
+                                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                                  {row.rec.stake_amount} 元
+                                </span>
+                              </div>
+                              <div className="truncate font-mono text-[11.5px] text-muted-foreground">
+                                {timeStr} · {row.rec.ticket_text}
+                              </div>
+                            </div>
+                          )}
 
-                  {!batchEditing && (
-                    <div className="flex shrink-0 items-center gap-0.5">
-                      <button
-                        type="button"
-                        aria-label="分享此条记录到微信"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSwipedKey(null);
-                          void openRowShare(row);
-                        }}
-                        className="grid h-9 w-9 place-items-center rounded-lg text-primary transition hover:bg-primary/10"
-                      >
-                        <Share2 className="h-4 w-4" aria-hidden />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="删除此条记录"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSwipedKey(null);
-                          setPendingDeleteKeys([rowKey]);
-                        }}
-                        className="grid h-9 w-9 place-items-center rounded-lg text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive"
-                      >
-                        <Trash2 className="h-4 w-4" aria-hidden />
-                      </button>
+                          <span
+                            className={cn(
+                              "shrink-0 rounded-full px-2.5 py-1 text-[11.5px] font-bold",
+                              isWon
+                                ? "bg-win-soft text-win"
+                                : isPending
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-muted text-muted-foreground",
+                            )}
+                          >
+                            {row.label}
+                          </span>
+                        </button>
+
+                        {!batchEditing && (
+                          <div className="flex shrink-0 items-center">
+                            <button
+                              type="button"
+                              aria-label="分享此条记录到微信"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSwipedKey(null);
+                                void openRowShare(row);
+                              }}
+                              className="grid h-8 w-8 min-h-[32px] place-items-center rounded-lg text-brand transition active:bg-brand-soft"
+                            >
+                              <Share2 className="h-[15px] w-[15px]" aria-hidden />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="删除此条记录"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSwipedKey(null);
+                                setPendingDeleteKeys([rowKey]);
+                              }}
+                              className="grid h-8 w-8 min-h-[32px] place-items-center rounded-lg text-muted-foreground/70 transition hover:bg-destructive/10 hover:text-destructive active:bg-destructive/10"
+                            >
+                              <Trash2 className="h-[15px] w-[15px]" aria-hidden />
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  )}
-                </div>
+                  );
+                })}
               </div>
-            );
-          })}
+            </section>
+          ))}
         </div>
       )}
 
       {/* 批量编辑底部吸底栏 */}
       {batchEditing && (
-        <div className="fixed inset-x-2 bottom-16 z-30 mx-auto flex max-w-2xl items-center justify-between gap-2 rounded-xl border border-border bg-card/95 p-3 shadow-xl backdrop-blur md:bottom-4">
+        <div className="fixed inset-x-3 bottom-[calc(64px+env(safe-area-inset-bottom,0px))] z-30 mx-auto flex max-w-2xl items-center justify-between gap-2 rounded-2xl border border-border bg-card/95 p-3 shadow-xl backdrop-blur md:bottom-4">
           <span className="text-xs font-medium">
-            已选 <strong className="font-mono text-primary">{selectedKeys.length}</strong> /{" "}
+            已选 <strong className="font-mono text-brand">{selectedKeys.length}</strong> /{" "}
             {unifiedRows.length} 条
           </span>
           <div className="flex items-center gap-2">
