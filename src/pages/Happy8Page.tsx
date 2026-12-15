@@ -29,6 +29,7 @@ import {
   kl8SaveBet,
   kl8SyncDraws,
 } from "@/lib/ipc";
+import { useKl8AutoSync } from "@/lib/kl8AutoSync";
 import { cn } from "@/lib/utils";
 
 type DigitalGame = "kl8" | "ssq" | "dlt";
@@ -202,14 +203,11 @@ function Happy8Workbench(): JSX.Element {
     retry: 0,
   });
 
-  useEffect(() => {
-    const drawCount = Object.keys(ledgerQuery.data?.draws ?? {}).length;
-    if (ledgerQuery.isSuccess && drawCount === 0) {
-      kl8SyncDraws(120)
-        .then(() => queryClient.invalidateQueries({ queryKey: ["kl8"] }))
-        .catch(() => {});
-    }
-  }, [ledgerQuery.isSuccess, ledgerQuery.data?.draws, queryClient]);
+  const kl8AutoSyncing = useKl8AutoSync(
+    ledgerQuery.data?.bets ?? [],
+    ledgerQuery.data?.draws ?? {},
+    { ensureHistory: true },
+  );
 
   useEffect(() => {
     const tick = () => setCountdown(formatCountdown(salesQuery.data?.sale_end_time));
@@ -384,12 +382,15 @@ function Happy8Workbench(): JSX.Element {
           <button
             type="button"
             onClick={() => refreshMutation.mutate()}
-            disabled={refreshMutation.isPending}
+            disabled={refreshMutation.isPending || kl8AutoSyncing}
             aria-label="刷新销售期号和最近开奖"
             className="grid h-[34px] w-[34px] place-items-center rounded-[10px] border border-white/20 bg-white/15 text-white transition hover:bg-white/25 disabled:opacity-50"
           >
             <RefreshCw
-              className={cn("h-4 w-4", refreshMutation.isPending && "animate-spin")}
+              className={cn(
+                "h-4 w-4",
+                (refreshMutation.isPending || kl8AutoSyncing) && "animate-spin",
+              )}
               aria-hidden
             />
           </button>

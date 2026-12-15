@@ -61,6 +61,7 @@ import {
   type ReviewDto,
 } from "@/lib/ipc";
 import { toneLabel } from "@/lib/labels";
+import { useKl8AutoSync } from "@/lib/kl8AutoSync";
 import { cn } from "@/lib/utils";
 import { BacktestsPage } from "@/pages/BacktestsPage";
 
@@ -151,6 +152,7 @@ function StatsAndBacktestsView({ onBack }: { onBack: () => void }): JSX.Element 
 
   const kl8Bets = useMemo(() => kl8Query.data?.bets ?? [], [kl8Query.data?.bets]);
   const kl8Draws = useMemo(() => kl8Query.data?.draws ?? {}, [kl8Query.data?.draws]);
+  useKl8AutoSync(kl8Bets, kl8Draws);
   const trendBuckets = useMemo(
     () => computeHappy8MonthlyTrend(kl8Bets, kl8Draws, 6),
     [kl8Bets, kl8Draws],
@@ -332,6 +334,7 @@ function UnifiedLedgerView({
 
   const kl8Bets = useMemo(() => kl8Query.data?.bets ?? [], [kl8Query.data?.bets]);
   const kl8Draws = useMemo(() => kl8Query.data?.draws ?? {}, [kl8Query.data?.draws]);
+  const kl8AutoSyncing = useKl8AutoSync(kl8Bets, kl8Draws);
   const jcPlans = useMemo(() => jcQuery.data?.plans ?? [], [jcQuery.data?.plans]);
   const jcResults = useMemo(() => jcQuery.data?.results ?? {}, [jcQuery.data?.results]);
   const recs = useMemo(() => recsQuery.data ?? [], [recsQuery.data]);
@@ -363,15 +366,20 @@ function UnifiedLedgerView({
         ),
       ];
       await Promise.allSettled([
-        kl8SyncDraws(120),
-        jcSyncResults(dates),
-        syncDraws(120).then(() => reviewPending()),
-      ]);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["kl8"] }),
-        queryClient.invalidateQueries({ queryKey: ["jc"] }),
-        queryClient.invalidateQueries({ queryKey: ["recommendations"] }),
-        queryClient.invalidateQueries({ queryKey: ["reviews"] }),
+        kl8SyncDraws(120).then(() =>
+          queryClient.invalidateQueries({ queryKey: ["kl8"] }),
+        ),
+        jcSyncResults(dates).then(() =>
+          queryClient.invalidateQueries({ queryKey: ["jc"] }),
+        ),
+        syncDraws(120)
+          .then(() => reviewPending())
+          .then(() =>
+            Promise.all([
+              queryClient.invalidateQueries({ queryKey: ["recommendations"] }),
+              queryClient.invalidateQueries({ queryKey: ["reviews"] }),
+            ]),
+          ),
       ]);
     },
     onSuccess: () => say("已同步开奖结果并完成自动核对"),
@@ -586,11 +594,13 @@ function UnifiedLedgerView({
             快乐8 {stats.kl8Count} · 竞彩 {stats.jcTotal} · 双色/大乐 {stats.recsCount}
           </span>
           <span>
-            {kl8Query.data?.last_sync_at
-              ? `云同步 ${kl8Query.data.last_sync_at.slice(5, 16)}`
-              : cloudConnected
-                ? "云端已连接"
-                : "本地模式"}
+            {kl8AutoSyncing
+              ? "开奖更新中…"
+              : kl8Query.data?.last_sync_at
+                ? `云同步 ${kl8Query.data.last_sync_at.slice(5, 16)}`
+                : cloudConnected
+                  ? "云端已连接"
+                  : "本地模式"}
           </span>
         </div>
       </section>

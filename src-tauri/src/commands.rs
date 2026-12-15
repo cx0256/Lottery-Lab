@@ -565,10 +565,14 @@ pub async fn kl8_current_sales(state: State<'_, AppState>) -> AppResult<Kl8Sales
 
 #[tauri::command]
 pub async fn kl8_sync_draws(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     limit: Option<usize>,
 ) -> AppResult<usize> {
-    pocket_hub::kl8_sync_draws_inner(&state.pool, limit.unwrap_or(120)).await
+    let count = pocket_hub::kl8_sync_draws_inner(&state.pool, limit.unwrap_or(120)).await?;
+    use tauri::Emitter;
+    let _ = app.emit(crate::scheduler::KL8_DRAWS_UPDATED_EVENT, count);
+    Ok(count)
 }
 
 #[tauri::command]

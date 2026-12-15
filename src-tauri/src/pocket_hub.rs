@@ -334,7 +334,6 @@ pub async fn kl8_current_sales(pool: &SqlitePool) -> AppResult<Kl8SalesDto> {
 fn parse_kl8_prize_grades(details: Option<&Vec<Value>>) -> (Option<f64>, BTreeMap<String, f64>, bool) {
     let mut top: Option<f64> = None;
     let mut awards = BTreeMap::new();
-    let mut confirmed = false;
     if let Some(items) = details {
         for g in items {
             let etc = g.get("awardEtc").or_else(|| g.get("type")).and_then(|v| v.as_str()).unwrap_or("");
@@ -353,7 +352,6 @@ fn parse_kl8_prize_grades(details: Option<&Vec<Value>>) -> (Option<f64>, BTreeMa
             if let Some(hit_str) = lower.strip_prefix("x10z") {
                 if let Ok(hits) = hit_str.parse::<u8>() {
                     if matches!(hits, 0 | 5 | 6 | 7 | 8 | 9 | 10) {
-                        confirmed = true;
                         if hits == 10 && amount <= 5_000_000.0 {
                             top = Some(amount);
                         } else if hits < 10 {
@@ -364,6 +362,8 @@ fn parse_kl8_prize_grades(details: Option<&Vec<Value>>) -> (Option<f64>, BTreeMa
             }
         }
     }
+    // 选十除头奖外共 6 档固定奖（0/5/6/7/8/9），全部出现才算奖金确认。
+    let confirmed = awards.len() == 6;
     (top, awards, confirmed)
 }
 
@@ -496,7 +496,7 @@ async fn upsert_kl8_draws(pool: &SqlitePool, draws: &[Kl8DrawDto]) -> AppResult<
         if !validate_kl8_twenty(&d.numbers) {
             continue;
         }
-        let existing = sqlx::query("SELECT manual, top_prize, awards_json, awards_confirmed FROM happy8_draws WHERE issue = ?")
+        let existing = sqlx::query("SELECT manual, top_prize, awards_json FROM happy8_draws WHERE issue = ?")
             .bind(&d.issue)
             .fetch_optional(&mut *tx)
             .await?;
@@ -513,8 +513,13 @@ async fn upsert_kl8_draws(pool: &SqlitePool, draws: &[Kl8DrawDto]) -> AppResult<
                 merged_awards.insert(k.clone(), *v);
             }
             let merged_top = d.top.or(prev_top);
-            let prev_conf: i64 = ex.try_get("awards_confirmed").unwrap_or(0);
-            let confirmed = d.awards_confirmed || prev_conf != 0 || merged_top.is_some();
+            // 奖级合并后 6 档固定奖齐全才算确认，避免仅拿到头奖就停止重试；
+            // 手动录入没有固定奖级，沿用其自身的确认标记。
+            let confirmed = if d.manual {
+                d.awards_confirmed || merged_awards.len() == 6
+            } else {
+                merged_awards.len() == 6
+            };
 
             sqlx::query(
                 r#"
@@ -536,6 +541,11 @@ async fn upsert_kl8_draws(pool: &SqlitePool, draws: &[Kl8DrawDto]) -> AppResult<
             .execute(&mut *tx)
             .await?;
         } else {
+            let confirmed = if d.manual {
+                d.awards_confirmed
+            } else {
+                d.awards.len() == 6
+            };
             sqlx::query(
                 r#"
                 INSERT INTO happy8_draws (issue, draw_date, numbers_json, top_prize, awards_json, awards_confirmed, manual, source_name, updated_at)
@@ -547,7 +557,7 @@ async fn upsert_kl8_draws(pool: &SqlitePool, draws: &[Kl8DrawDto]) -> AppResult<
             .bind(serde_json::to_string(&d.numbers)?)
             .bind(d.top)
             .bind(serde_json::to_string(&d.awards)?)
-            .bind(if d.awards_confirmed { 1_i64 } else { 0_i64 })
+            .bind(if confirmed { 1_i64 } else { 0_i64 })
             .bind(if d.manual { 1_i64 } else { 0_i64 })
             .bind(&d.source)
             .bind(now_ms)
