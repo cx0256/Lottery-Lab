@@ -20,6 +20,7 @@ import {
   syncDraws,
 } from "@/lib/ipc";
 import { sourceLabel } from "@/lib/labels";
+import { formatError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 
 const LOTTERY_LABELS: Record<string, string> = {
@@ -204,7 +205,7 @@ export function SyncStatusCard(): JSX.Element {
 
       {mutation.isError && (
         <p className="text-sm text-destructive">
-          同步失败：{(mutation.error as Error).message}
+          同步失败：{formatError(mutation.error)}
         </p>
       )}
     </section>

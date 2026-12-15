@@ -85,7 +85,7 @@ export function Sidebar(): JSX.Element {
             Lottery Lab
           </span>
         </div>
-        <span className="rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-secondary-foreground">
+        <span className="rounded-full bg-brand-soft px-2.5 py-0.5 text-[11px] font-semibold text-brand">
           {version ? `v${version}` : "手机版"}
         </span>
       </header>
@@ -106,9 +106,9 @@ export function Sidebar(): JSX.Element {
               end={item.to === "/"}
               className={({ isActive }) =>
                 cn(
-                  "flex shrink-0 items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
-                  "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
-                  isActive && "bg-accent font-medium text-accent-foreground",
+                  "flex shrink-0 items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
+                  "text-muted-foreground hover:bg-brand-soft hover:text-brand",
+                  isActive && "bg-brand-soft font-semibold text-brand",
                 )
               }
             >
@@ -136,7 +136,7 @@ export function Sidebar(): JSX.Element {
               cn(
                 "flex min-h-[52px] flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[11px] transition-colors",
                 isActive
-                  ? "bg-primary/12 font-semibold text-primary"
+                  ? "bg-brand-soft font-semibold text-brand"
                   : "text-muted-foreground active:bg-secondary",
               )
             }

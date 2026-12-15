@@ -17,6 +17,7 @@ import {
   type RecommendationDto,
   type ReviewDto,
 } from "@/lib/ipc";
+import { formatError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 
 export function HistoryPage(): JSX.Element {
@@ -130,7 +131,7 @@ export function HistoryPage(): JSX.Element {
       </div>
       {deleteMutation.isError && (
         <p className="text-sm text-destructive">
-          删除失败：{(deleteMutation.error as Error).message}
+          删除失败：{formatError(deleteMutation.error)}
         </p>
       )}
 

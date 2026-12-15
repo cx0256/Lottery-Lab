@@ -38,6 +38,7 @@ import {
   type LlmConnectionTest,
   type LlmProfileSettings,
 } from "@/lib/ipc";
+import { formatError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { PromptsPage } from "@/pages/PromptsPage";
 
@@ -879,7 +880,7 @@ function getStatusText(input: {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return formatError(error);
 }
 
 function CloudBridgeCard(): JSX.Element {

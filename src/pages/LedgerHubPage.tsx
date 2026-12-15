@@ -19,6 +19,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { TicketBallsView } from "@/components/RecommendationPanel";
+import { Modal } from "@/components/ui/Modal";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/StateViews";
+import { useToast, type ToastTone } from "@/components/ui/useToast";
 import {
   JC_MARKET_NAMES,
   settleFootballPlan,
@@ -60,6 +63,7 @@ import {
   type RecommendationDto,
   type ReviewDto,
 } from "@/lib/ipc";
+import { formatError } from "@/lib/errors";
 import { toneLabel } from "@/lib/labels";
 import { useKl8AutoSync } from "@/lib/kl8AutoSync";
 import { cn } from "@/lib/utils";
@@ -190,7 +194,15 @@ function StatsAndBacktestsView({ onBack }: { onBack: () => void }): JSX.Element 
             </span>
           </div>
         </div>
-        {trendBuckets.some((b) => b.spent > 0) ? (
+        {kl8Query.isLoading ? (
+          <LoadingState label="正在读取近 6 个月收支…" className="border-0 bg-transparent py-6" />
+        ) : kl8Query.isError ? (
+          <ErrorState
+            className="py-4"
+            message={`收支统计读取失败：${formatError(kl8Query.error)}`}
+            onRetry={() => kl8Query.refetch()}
+          />
+        ) : trendBuckets.some((b) => b.spent > 0) ? (
           <svg
             viewBox="0 0 540 120"
             className="w-full"
@@ -301,12 +313,11 @@ function UnifiedLedgerView({
   const [pendingDeleteKeys, setPendingDeleteKeys] = useState<string[] | null>(null);
   const swipeStartRef = useRef<{ key: string; x: number; y: number } | null>(null);
   const backupFileRef = useRef<HTMLInputElement | null>(null);
-  const [toast, setToast] = useState("");
-
-  const say = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast((prev) => (prev === msg ? "" : prev)), 4500);
-  };
+  const { showToast } = useToast();
+  const say = useCallback(
+    (msg: string, tone: ToastTone = "info") => showToast(msg, tone),
+    [showToast],
+  );
 
   const kl8Query = useQuery({
     queryKey: ["kl8", "ledger"],
@@ -349,6 +360,20 @@ function UnifiedLedgerView({
   const cloudConnected = Boolean(
     kl8Query.data?.cloud_connected || jcQuery.data?.cloud_connected,
   );
+  const ledgerLoading =
+    kl8Query.isLoading ||
+    jcQuery.isLoading ||
+    recsQuery.isLoading ||
+    reviewsQuery.isLoading;
+  const ledgerError =
+    kl8Query.error ?? jcQuery.error ?? recsQuery.error ?? reviewsQuery.error;
+  const refetchLedger = useCallback(() => {
+    void kl8Query.refetch();
+    void jcQuery.refetch();
+    void recsQuery.refetch();
+    void reviewsQuery.refetch();
+  }, [kl8Query, jcQuery, recsQuery, reviewsQuery]);
+  const hasAnyRecords = kl8Bets.length + jcPlans.length + recs.length > 0;
 
   const syncOfficialMutation = useMutation({
     mutationFn: async () => {
@@ -365,7 +390,7 @@ function UnifiedLedgerView({
           ),
         ),
       ];
-      await Promise.allSettled([
+      const results = await Promise.allSettled([
         kl8SyncDraws(120).then(() =>
           queryClient.invalidateQueries({ queryKey: ["kl8"] }),
         ),
@@ -381,9 +406,27 @@ function UnifiedLedgerView({
             ]),
           ),
       ]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["kl8"] }),
+        queryClient.invalidateQueries({ queryKey: ["jc"] }),
+        queryClient.invalidateQueries({ queryKey: ["recommendations"] }),
+        queryClient.invalidateQueries({ queryKey: ["reviews"] }),
+      ]);
+      const labels = ["快乐8开奖", "竞彩赛果", "双色球/大乐透开奖与复盘"];
+      return results.flatMap((result, index) =>
+        result.status === "rejected"
+          ? [`${labels[index]}：${formatError(result.reason)}`]
+          : [],
+      );
     },
-    onSuccess: () => say("已同步开奖结果并完成自动核对"),
-    onError: (err) => say(String(err)),
+    onSuccess: (failures) => {
+      if (failures.length > 0) {
+        say(`部分同步失败：${failures.join("；")}`, "error");
+      } else {
+        say("已同步开奖结果并完成自动核对", "success");
+      }
+    },
+    onError: (err) => say(formatError(err), "error"),
   });
 
   const cloudSyncMutation = useMutation({
@@ -391,9 +434,9 @@ function UnifiedLedgerView({
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ["kl8"] });
       queryClient.invalidateQueries({ queryKey: ["jc"] });
-      say(res.message);
+      say(res.message, "success");
     },
-    onError: (err) => say(String(err)),
+    onError: (err) => say(formatError(err), "error"),
   });
 
   const unifiedRows = useMemo<UnifiedLedgerRow[]>(() => {
@@ -507,15 +550,22 @@ function UnifiedLedgerView({
 
   const manualKl8Mutation = useMutation({
     mutationFn: async () => {
+      const issue = manualKl8Form.issue.trim();
+      if (!/^20\d{5}$/.test(issue)) {
+        throw new Error("请输入正确的 7 位期号（例如 2026120）");
+      }
       const nums = manualKl8Form.numbersText
         .split(/[\s,，、]+/)
         .map((s) => Number(s.trim()))
         .filter((n) => Number.isInteger(n) && n >= 1 && n <= 80);
+      if (new Set(nums).size !== 20) {
+        throw new Error("请填写 20 个 1–80 之间且不重复的开奖号码");
+      }
       const top = manualKl8Form.topPrize.trim()
         ? Number(manualKl8Form.topPrize.trim())
         : null;
       return kl8SaveManualDraw({
-        issue: manualKl8Form.issue.trim(),
+        issue,
         numbers: nums,
         top,
       });
@@ -523,9 +573,9 @@ function UnifiedLedgerView({
     onSuccess: (d) => {
       setManualKl8Open(false);
       queryClient.invalidateQueries({ queryKey: ["kl8"] });
-      say(`已录入第 ${d.issue} 期开奖号码并重算奖金`);
+      say(`已录入第 ${d.issue} 期开奖号码并重算奖金`, "success");
     },
-    onError: (err) => say(String(err)),
+    onError: (err) => say(formatError(err), "error"),
   });
 
   const rowKeyOf = useCallback(
@@ -549,9 +599,9 @@ function UnifiedLedgerView({
       }
       setSharePayload(payload);
     } catch (err) {
-      say((err as Error).message);
+      say(formatError(err), "error");
     }
-  }, []);
+  }, [say]);
 
   useEffect(() => {
     if (!openKey) return;
@@ -572,7 +622,7 @@ function UnifiedLedgerView({
   return (
     <div className="space-y-3.5">
       {/* 4彩种统一统计横幅 */}
-      <section className="rounded-xl bg-gradient-to-br from-[#2b436c] to-[#4c52c8] p-4 text-white shadow-md">
+      <section className="rounded-xl bg-gradient-to-br from-brand to-brand-strong p-4 text-white shadow-brand">
         <div className="grid grid-cols-3 gap-2">
           <div className="rounded-lg bg-white/15 p-2.5">
             <strong className="block font-mono text-lg font-bold">{stats.totalSpent}</strong>
@@ -718,10 +768,40 @@ function UnifiedLedgerView({
       </div>
 
       {/* 四彩种统一时间轴列表 */}
-      {unifiedRows.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border bg-card p-8 text-center text-xs text-muted-foreground">
-          当前筛选下暂无保存记录
-        </div>
+      {ledgerError && hasAnyRecords && (
+        <ErrorState
+          className="py-3"
+          message={`部分账本数据刷新失败：${formatError(ledgerError)}`}
+          onRetry={refetchLedger}
+        />
+      )}
+      {ledgerLoading && unifiedRows.length === 0 ? (
+        <LoadingState label="正在读取本地账本…" />
+      ) : ledgerError && !hasAnyRecords ? (
+        <ErrorState
+          message={`账本读取失败：${formatError(ledgerError)}`}
+          onRetry={refetchLedger}
+        />
+      ) : unifiedRows.length === 0 ? (
+        <EmptyState
+          title={hasAnyRecords ? "当前筛选下暂无记录" : "账本还是空的"}
+          description={
+            hasAnyRecords
+              ? "换一个彩种或状态筛选试试。"
+              : "去「选号」生成并保存一注，或去「足彩」保存竞彩方案，开奖后会自动核对中奖。"
+          }
+          action={
+            !hasAnyRecords ? (
+              <button
+                type="button"
+                onClick={() => navigate("/")}
+                className="mt-1 min-h-[36px] rounded-lg bg-brand px-4 text-xs font-semibold text-brand-foreground transition hover:brightness-105"
+              >
+                去选号
+              </button>
+            ) : undefined
+          }
+        />
       ) : (
         <div className={cn("space-y-2.5", batchEditing && "pb-20")}>
           {unifiedRows.map((row) => {
@@ -1017,15 +1097,19 @@ function UnifiedLedgerView({
             ]);
             say(`恢复完成：快乐8 ${restoredBets} 条、竞彩足球 ${restoredPlans} 条`);
           } catch (err) {
-            say(`备份文件解析失败：${(err as Error).message}`);
+            say(`备份文件解析失败：${formatError(err)}`, "error");
           }
         }}
       />
 
       {/* 「更多管理」底部抽屉 */}
       {moreMenuOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
-          <div className="w-full max-w-md space-y-2 rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl">
+        <Modal
+          onClose={() => setMoreMenuOpen(false)}
+          ariaLabel="账本数据管理"
+          size="md"
+          className="space-y-2 overflow-y-auto p-4"
+        >
             <div className="mb-2 flex items-center justify-between border-b border-border pb-2.5">
               <strong className="text-sm font-bold">账本数据管理</strong>
               <button
@@ -1131,8 +1215,7 @@ function UnifiedLedgerView({
                 恢复 JSON 备份
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* 删除二次确认弹窗 */}
@@ -1148,9 +1231,9 @@ function UnifiedLedgerView({
             queryClient.invalidateQueries({ queryKey: ["jc"] });
             queryClient.invalidateQueries({ queryKey: ["recommendations"] });
             queryClient.invalidateQueries({ queryKey: ["reviews"] });
-            say(msg);
+            say(msg, "success");
           }}
-          onError={(err) => say(err)}
+          onError={(err) => say(err, "error")}
         />
       )}
 
@@ -1173,7 +1256,7 @@ function UnifiedLedgerView({
           onDeleted={() => {
             setSelectedKl8Bet(null);
             queryClient.invalidateQueries({ queryKey: ["kl8"] });
-            say("已删除快乐8记录");
+            say("已删除快乐8记录", "success");
           }}
           onToast={say}
         />
@@ -1197,7 +1280,7 @@ function UnifiedLedgerView({
           onDeleted={() => {
             setSelectedJcPlan(null);
             queryClient.invalidateQueries({ queryKey: ["jc"] });
-            say("已删除竞彩足球方案");
+            say("已删除竞彩足球方案", "success");
           }}
           onToast={say}
         />
@@ -1218,7 +1301,7 @@ function UnifiedLedgerView({
             setSelectedRecItem(null);
             queryClient.invalidateQueries({ queryKey: ["recommendations"] });
             queryClient.invalidateQueries({ queryKey: ["reviews"] });
-            say("已删除选号记录");
+            say("已删除选号记录", "success");
           }}
           onToast={say}
         />
@@ -1228,8 +1311,18 @@ function UnifiedLedgerView({
       {sharePayload && (() => {
         const shareEnv = getShareEnvironment();
         return (
-          <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/60 p-3 sm:items-center sm:p-4">
-            <div className="flex max-h-[88dvh] w-full max-w-md flex-col rounded-2xl bg-card p-4 shadow-2xl">
+          <Modal
+            onClose={() => {
+              setSharePayload(null);
+              setShareNotice("");
+              setShareBusy(false);
+            }}
+            ariaLabel="分享选号单到微信"
+            variant="center"
+            size="md"
+            zIndex={60}
+            className="p-4"
+          >
               <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
                 <div className="min-w-0">
                   <h3 className="text-sm font-bold">分享选号单到微信</h3>
@@ -1281,7 +1374,7 @@ function UnifiedLedgerView({
                       const msg = await shareToWeChatOrSystem(sharePayload);
                       setShareNotice(msg);
                     } catch (err) {
-                      setShareNotice((err as Error).message || "分享失败，请使用保存图片或复制文字");
+                      setShareNotice(formatError(err, "分享失败，请使用保存图片或复制文字"));
                     } finally {
                       setShareBusy(false);
                     }
@@ -1315,7 +1408,7 @@ function UnifiedLedgerView({
                         await copyShareText(sharePayload.text);
                         setShareNotice("已复制完整号码文字，可切到微信粘贴发送");
                       } catch (err) {
-                        setShareNotice((err as Error).message);
+                        setShareNotice(formatError(err));
                       }
                     }}
                     className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-border text-xs font-medium"
@@ -1325,20 +1418,24 @@ function UnifiedLedgerView({
                   </button>
                 </div>
               </div>
-            </div>
-          </div>
+          </Modal>
         );
       })()}
 
       {/* 手动录入快乐8开奖弹窗 */}
       {manualKl8Open && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
+        <Modal
+          onClose={() => setManualKl8Open(false)}
+          ariaLabel="录入快乐8官方开奖号码"
+          size="md"
+          className="overflow-y-auto p-4"
+        >
           <form
             onSubmit={(e) => {
               e.preventDefault();
               manualKl8Mutation.mutate();
             }}
-            className="w-full max-w-md space-y-3 rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl"
+            className="space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">录入快乐8官方开奖号码</h3>
@@ -1405,16 +1502,7 @@ function UnifiedLedgerView({
               </button>
             </div>
           </form>
-        </div>
-      )}
-
-      {toast && (
-        <div
-          role="status"
-          className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-full bg-foreground px-4 py-2 text-xs font-medium text-background shadow-lg md:bottom-6"
-        >
-          {toast}
-        </div>
+        </Modal>
       )}
     </div>
   );
@@ -1433,12 +1521,13 @@ function RecommendationDetailModal({
   onClose: () => void;
   onSharePayload: (payload: ShareCardPayload) => void;
   onDeleted: () => void;
-  onToast: (msg: string) => void;
+  onToast: (msg: string, tone?: ToastTone) => void;
 }): JSX.Element {
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const deleteMutation = useMutation({
     mutationFn: () => deleteRecommendations([rec.id]),
     onSuccess: onDeleted,
-    onError: (err) => onToast(String(err)),
+    onError: (err) => onToast(formatError(err), "error"),
   });
 
   const lotteryLabel = rec.lottery_type === "ssq" ? "双色球" : "大乐透";
@@ -1446,8 +1535,12 @@ function RecommendationDetailModal({
   const sName = rec.lottery_type === "ssq" ? "蓝" : "后";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
-      <div className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl">
+    <Modal
+      onClose={onClose}
+      ariaLabel="双色球/大乐透记录详情"
+      size="lg"
+      className="overflow-y-auto p-4"
+    >
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-card pb-3">
           <div>
             <h3 className="text-base font-bold">
@@ -1500,7 +1593,7 @@ function RecommendationDetailModal({
                   const payload = await buildRecommendationSharePayload(rec, review);
                   onSharePayload(payload);
                 } catch (err) {
-                  onToast((err as Error).message);
+                  onToast(formatError(err), "error");
                 }
               }}
               className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 text-xs font-semibold text-white"
@@ -1525,17 +1618,38 @@ function RecommendationDetailModal({
             </button>
             <button
               type="button"
-              onClick={() => deleteMutation.mutate()}
-              disabled={deleteMutation.isPending}
+              onClick={() => setConfirmDelete(true)}
               className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-destructive/40 text-xs font-medium text-destructive"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden />
               删除此条
             </button>
+            {confirmDelete && (
+              <div className="col-span-2 space-y-2 rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-xs">
+                <p className="font-medium text-destructive">删除后无法恢复，确定删除？</p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    disabled={deleteMutation.isPending}
+                    className="min-h-[36px] flex-1 rounded-lg border border-border bg-card font-medium"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteMutation.mutate()}
+                    disabled={deleteMutation.isPending}
+                    className="min-h-[36px] flex-1 rounded-lg bg-destructive font-semibold text-destructive-foreground disabled:opacity-50"
+                  >
+                    {deleteMutation.isPending ? "删除中…" : "确认删除"}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -1560,19 +1674,25 @@ function Kl8DetailModal({
   onManualDraw: (issue: string) => void;
   onSharePayload: (payload: ShareCardPayload) => void;
   onDeleted: () => void;
-  onToast: (msg: string) => void;
+  onToast: (msg: string, tone?: ToastTone) => void;
 }): JSX.Element {
   const settlement = settleHappy8Plan(bet.rows, draw ?? null, bet.issue);
   const drawnSet = new Set(draw?.numbers ?? []);
 
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const deleteMutation = useMutation({
     mutationFn: () => kl8DeleteBets([bet.id]),
     onSuccess: onDeleted,
+    onError: (err) => onToast(formatError(err), "error"),
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
-      <div className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl">
+    <Modal
+      onClose={onClose}
+      ariaLabel="快乐8记录详情"
+      size="lg"
+      className="overflow-y-auto p-4"
+    >
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-card pb-3">
           <div>
             <h3 className="text-base font-bold">
@@ -1682,7 +1802,7 @@ function Kl8DetailModal({
                   const payload = await buildHappy8SharePayload(bet, settlement);
                   onSharePayload(payload);
                 } catch (err) {
-                  onToast((err as Error).message);
+                  onToast(formatError(err), "error");
                 }
               }}
               className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 text-xs font-semibold text-white"
@@ -1708,17 +1828,38 @@ function Kl8DetailModal({
             </button>
             <button
               type="button"
-              onClick={() => deleteMutation.mutate()}
-              disabled={deleteMutation.isPending}
+              onClick={() => setConfirmDelete(true)}
               className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-destructive/40 py-2 text-xs font-medium text-destructive"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden />
               删除此条
             </button>
+            {confirmDelete && (
+              <div className="col-span-2 space-y-2 rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-xs">
+                <p className="font-medium text-destructive">删除后无法恢复，确定删除？</p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    disabled={deleteMutation.isPending}
+                    className="min-h-[36px] flex-1 rounded-lg border border-border bg-card font-medium"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteMutation.mutate()}
+                    disabled={deleteMutation.isPending}
+                    className="min-h-[36px] flex-1 rounded-lg bg-destructive font-semibold text-destructive-foreground disabled:opacity-50"
+                  >
+                    {deleteMutation.isPending ? "删除中…" : "确认删除"}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -1748,7 +1889,7 @@ function JcPlanDetailModal({
   onSharePayload: (payload: ShareCardPayload) => void;
   onUpdated: (plan: JcPlanDto) => void;
   onDeleted: () => void;
-  onToast: (msg: string) => void;
+  onToast: (msg: string, tone?: ToastTone) => void;
 }): JSX.Element {
   const queryClient = useQueryClient();
   const settlement = settleFootballPlan(plan, resultsMap);
@@ -1764,26 +1905,39 @@ function JcPlanDetailModal({
   const [halfScore, setHalfScore] = useState("");
 
   const confirmMutation = useMutation({
-    mutationFn: () =>
-      jcConfirmTicket({
-        id: plan.id,
-        prices: spInputs.map((v) => Number(v)),
-        multiple: Math.max(1, Math.round(Number(multInput) || 1)),
-      }),
+    mutationFn: () => {
+      const prices = spInputs.map((v) => Number(v));
+      if (prices.some((v) => !Number.isFinite(v) || v < 1)) {
+        throw new Error("请填写每个关次实际出票 SP（不小于 1）");
+      }
+      const multiple = Math.max(1, Math.round(Number(multInput) || 1));
+      if (!Number.isFinite(Number(multInput)) || multiple < 1) {
+        throw new Error("请填写正确的实际倍数");
+      }
+      return jcConfirmTicket({ id: plan.id, prices, multiple });
+    },
     onSuccess: (updated) => {
       onUpdated(updated);
       onToast("票面实际 SP 与倍数已保存");
     },
-    onError: (err) => onToast(String(err)),
+    onError: (err) => onToast(formatError(err), "error"),
   });
 
   const scoreMutation = useMutation({
     mutationFn: async () => {
       if (!scoreModalMatchId) return;
+      const full = fullScore.trim();
+      if (!/^\d{1,2}\s*[:：-]\s*\d{1,2}$/.test(full)) {
+        throw new Error("请按「2:1」格式填写全场比分");
+      }
+      const half = halfScore.trim();
+      if (half && !/^\d{1,2}\s*[:：-]\s*\d{1,2}$/.test(half)) {
+        throw new Error("半场比分格式不正确，请按「1:0」格式填写或留空");
+      }
       await jcSaveManualResult({
         match_id: scoreModalMatchId,
-        full_score: fullScore,
-        half_score: halfScore || null,
+        full_score: full,
+        half_score: half || null,
       });
     },
     onSuccess: () => {
@@ -1791,17 +1945,23 @@ function JcPlanDetailModal({
       queryClient.invalidateQueries({ queryKey: ["jc"] });
       onToast("比赛赛果已录入并重算方案");
     },
-    onError: (err) => onToast(String(err)),
+    onError: (err) => onToast(formatError(err), "error"),
   });
 
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const deleteMutation = useMutation({
     mutationFn: () => jcDeletePlan(plan.id),
     onSuccess: onDeleted,
+    onError: (err) => onToast(formatError(err), "error"),
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
-      <div className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl">
+    <Modal
+      onClose={onClose}
+      ariaLabel="竞彩足球方案详情"
+      size="lg"
+      className="overflow-y-auto p-4"
+    >
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-card pb-3">
           <div>
             <h3 className="text-base font-bold">
@@ -1964,7 +2124,7 @@ function JcPlanDetailModal({
                   const payload = await buildFootballSharePayload(plan, settlement);
                   onSharePayload(payload);
                 } catch (err) {
-                  onToast((err as Error).message);
+                  onToast(formatError(err), "error");
                 }
               }}
               className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 text-xs font-semibold text-white"
@@ -1990,17 +2150,38 @@ function JcPlanDetailModal({
             </button>
             <button
               type="button"
-              onClick={() => deleteMutation.mutate()}
-              disabled={deleteMutation.isPending}
+              onClick={() => setConfirmDelete(true)}
               className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-destructive/40 py-2 text-xs font-medium text-destructive"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden />
               删除方案
             </button>
+            {confirmDelete && (
+              <div className="col-span-2 space-y-2 rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-xs">
+                <p className="font-medium text-destructive">删除后无法恢复，确定删除？</p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    disabled={deleteMutation.isPending}
+                    className="min-h-[36px] flex-1 rounded-lg border border-border bg-card font-medium"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteMutation.mutate()}
+                    disabled={deleteMutation.isPending}
+                    className="min-h-[36px] flex-1 rounded-lg bg-destructive font-semibold text-destructive-foreground disabled:opacity-50"
+                  >
+                    {deleteMutation.isPending ? "删除中…" : "确认删除"}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -2047,13 +2228,19 @@ function DeleteConfirmModal({
       onDone(`已删除 ${detailParts.join("、")}`);
     },
     onError: (err) => {
-      onError(String(err));
+      onError(formatError(err));
     },
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
-      <div className="w-full max-w-sm space-y-3 rounded-2xl bg-card p-5 shadow-2xl">
+    <Modal
+      onClose={onCancel}
+      ariaLabel="确认删除记录"
+      variant="center"
+      size="sm"
+      className="space-y-3 p-5"
+      dismissOnBackdrop={!confirmMutation.isPending}
+    >
         <h3 className="text-base font-bold">
           {targetKeys.length === 1 ? "删除这条记录？" : "删除所选记录？"}
         </h3>
@@ -2080,7 +2267,6 @@ function DeleteConfirmModal({
             {confirmMutation.isPending ? "删除中…" : "确认删除"}
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

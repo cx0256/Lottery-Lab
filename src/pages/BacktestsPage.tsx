@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Play } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { ErrorState, LoadingState } from "@/components/ui/StateViews";
 import { runBacktest } from "@/domain/backtesting";
 import { runHappy8Backtest } from "@/domain/happy8Prizes";
 import type { DrawRecord, StrategyName } from "@/domain/scoring";
@@ -19,6 +20,7 @@ import {
   type BacktestRunDto,
   type DrawDto,
 } from "@/lib/ipc";
+import { formatError } from "@/lib/errors";
 import { strategyLabel, strategyListLabel } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
@@ -177,8 +179,8 @@ export function BacktestsPage({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["backtests"] });
     },
-    onError: (err: Error) => {
-      setError(err.message);
+    onError: (err: unknown) => {
+      setError(formatError(err));
     },
   });
 
@@ -322,25 +324,34 @@ export function BacktestsPage({
               !form.endIssue
             }
             className={cn(
-              "inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground",
-              "disabled:opacity-60 disabled:cursor-not-allowed",
-              "hover:bg-primary/90 transition-colors",
+              "inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-brand px-4 text-sm font-semibold text-brand-foreground shadow-sm",
+              "disabled:cursor-not-allowed disabled:opacity-60",
+              "transition hover:brightness-105",
             )}
           >
             <Play className="h-4 w-4" aria-hidden />
             运行回测
           </button>
         </div>
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        {error && (
+          <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs leading-relaxed text-destructive">
+            {error}
+          </p>
+        )}
       </form>
 
       <section className="space-y-3">
         <h3 className="text-lg font-semibold">历史回测</h3>
         {runsQuery.isLoading ? (
-          <p className="text-sm text-muted-foreground">读取历史回测…</p>
+          <LoadingState label="读取历史回测…" />
+        ) : runsQuery.isError ? (
+          <ErrorState
+            message={`历史回测读取失败：${formatError(runsQuery.error)}`}
+            onRetry={() => runsQuery.refetch()}
+          />
         ) : (runsQuery.data ?? []).length === 0 ? (
-          <p className="rounded-md border border-dashed border-border p-6 text-sm text-muted-foreground">
-            暂无回测记录。
+          <p className="rounded-xl border border-dashed border-border bg-card p-6 text-center text-xs text-muted-foreground">
+            暂无回测记录，选择期号区间后点击「运行回测」即可生成。
           </p>
         ) : (
           <ul className="space-y-3">

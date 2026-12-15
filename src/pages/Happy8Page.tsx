@@ -17,6 +17,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { RecommendationPanel } from "@/components/RecommendationPanel";
+import { Modal } from "@/components/ui/Modal";
+import { useToast } from "@/components/ui/useToast";
 import {
   evaluateTicketQuality,
   generateJackpotRows,
@@ -29,7 +31,9 @@ import {
   kl8SaveBet,
   kl8SyncDraws,
 } from "@/lib/ipc";
+import { formatError } from "@/lib/errors";
 import { useKl8AutoSync } from "@/lib/kl8AutoSync";
+import { formatCountdown, parseFlexibleDateTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
 type DigitalGame = "kl8" | "ssq" | "dlt";
@@ -89,17 +93,6 @@ function persistDraftRows(rows: number[][]): void {
   }
 }
 
-function formatCountdown(saleEndTime?: string): string {
-  if (!saleEndTime) return "--:--:--";
-  const target = Date.parse(saleEndTime.replace(" ", "T") + "+08:00");
-  if (!Number.isFinite(target)) return "--:--:--";
-  const diff = Math.max(0, Math.floor((target - Date.now()) / 1000));
-  const h = Math.floor(diff / 3600);
-  const m = Math.floor((diff % 3600) / 60);
-  const s = diff % 60;
-  return [h, m, s].map((v) => String(v).padStart(2, "0")).join(":");
-}
-
 function makeUuid(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -142,7 +135,7 @@ export function Happy8Page(): JSX.Element {
             className={cn(
               "min-h-[38px] rounded-lg px-2 py-1.5 text-xs font-semibold transition sm:text-sm",
               activeGame === key
-                ? "bg-[#5457d6] text-white shadow-sm"
+                ? "bg-brand text-white shadow-sm"
                 : "text-muted-foreground hover:bg-secondary",
             )}
           >
@@ -166,10 +159,9 @@ function Happy8Workbench(): JSX.Element {
 
   const [draftRows, setDraftRows] = useState<number[][]>(() => restoreDraftRows());
   const [strategyWeight, setStrategyWeight] = useState<0 | 1>(0);
-  const [selectedCount, setSelectedCount] = useState<number>(() => {
-    const initial = restoreDraftRows();
-    return initial.length >= 1 && initial.length <= 10 ? initial.length : 1;
-  });
+  const [selectedCount, setSelectedCount] = useState<number>(() =>
+    Math.min(10, Math.max(1, draftRows.length || 1)),
+  );
   const [recentOpen, setRecentOpen] = useState<boolean>(false);
   const [countdown, setCountdown] = useState<string>("--:--:--");
   const [monthlyBudget, setMonthlyBudget] = useState<number>(() => loadMonthlyBudget());
@@ -178,12 +170,7 @@ function Happy8Workbench(): JSX.Element {
   const [rulesModalOpen, setRulesModalOpen] = useState<boolean>(false);
   const [editingRowIndex, setEditingRowIndex] = useState<number | null>(null);
   const [editingNumbers, setEditingNumbers] = useState<number[]>([]);
-  const [toast, setToast] = useState<string>("");
-
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast((prev) => (prev === msg ? "" : prev)), 4500);
-  };
+  const { showToast } = useToast();
 
   useEffect(() => {
     persistDraftRows(draftRows);
@@ -210,7 +197,8 @@ function Happy8Workbench(): JSX.Element {
   );
 
   useEffect(() => {
-    const tick = () => setCountdown(formatCountdown(salesQuery.data?.sale_end_time));
+    const targetMs = parseFlexibleDateTime(salesQuery.data?.sale_end_time);
+    const tick = () => setCountdown(formatCountdown(targetMs));
     tick();
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
@@ -218,11 +206,28 @@ function Happy8Workbench(): JSX.Element {
 
   const refreshMutation = useMutation({
     mutationFn: async () => {
-      await Promise.allSettled([kl8SyncDraws(120), salesQuery.refetch()]);
+      const [syncResult, salesResult] = await Promise.allSettled([
+        kl8SyncDraws(120),
+        salesQuery.refetch(),
+      ]);
       await queryClient.invalidateQueries({ queryKey: ["kl8"] });
+      const failures: string[] = [];
+      if (syncResult.status === "rejected") {
+        failures.push(`开奖同步失败：${formatError(syncResult.reason)}`);
+      }
+      if (salesResult.status === "rejected") {
+        failures.push(`销售期号刷新失败：${formatError(salesResult.reason)}`);
+      }
+      return failures;
     },
-    onSuccess: () => showToast("已刷新销售期号和最近开奖"),
-    onError: (err) => showToast(String(err)),
+    onSuccess: (failures) => {
+      if (failures.length > 0) {
+        showToast(failures.join("；"), "error");
+      } else {
+        showToast("已刷新销售期号和最近开奖", "success");
+      }
+    },
+    onError: (err) => showToast(formatError(err), "error"),
   });
 
   const currentIssue = salesQuery.data?.issue ?? null;
@@ -292,7 +297,7 @@ function Happy8Workbench(): JSX.Element {
         showToast(`本次方案已达 ${2 * nextRows.length} 元，请注意理性控制投入`);
       }
     } catch (err) {
-      showToast(`生成失败：${(err as Error).message}`);
+      showToast(`生成失败：${formatError(err)}`, "error");
     }
   };
 
@@ -305,9 +310,9 @@ function Happy8Workbench(): JSX.Element {
         recentDraw: latestDrawNumbers,
       });
       setDraftRows(rows);
-      showToast("已按当前已载入记录与防撞号策略重新优化");
+      showToast("已按当前已载入记录与防撞号策略重新优化", "success");
     } catch (err) {
-      showToast(`重新优化失败：${(err as Error).message}`);
+      showToast(`重新优化失败：${formatError(err)}`, "error");
     }
   };
 
@@ -338,7 +343,7 @@ function Happy8Workbench(): JSX.Element {
       persistDraftRows([]);
       navigate(`/records?open=happy8:${encodeURIComponent(saved.id)}&share=1`);
     },
-    onError: (err) => showToast(`数据库保存失败：${String(err)}`),
+    onError: (err) => showToast(`保存失败：${formatError(err)}`, "error"),
   });
 
   const openManualEdit = (index: number) => {
@@ -369,7 +374,7 @@ function Happy8Workbench(): JSX.Element {
   return (
     <div className="space-y-3 pb-20 md:pb-24">
       {/* 卡片 1：原版顶部渐变期号卡 + 最近开奖对照 */}
-      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#5457d6] to-[#7a3fe0] p-4 text-white shadow-[0_8px_20px_-6px_rgba(84,87,214,0.5)]">
+      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-brand to-brand-strong p-4 text-white shadow-brand">
         <div
           aria-hidden
           className="pointer-events-none absolute -right-8 -top-11 h-36 w-36 rounded-full bg-white/10"
@@ -493,7 +498,7 @@ function Happy8Workbench(): JSX.Element {
               className={cn(
                 "inline-flex min-h-[30px] items-center gap-1 rounded-lg border px-2.5 text-[11.5px] font-semibold transition",
                 strategyWeight === 1
-                  ? "border-[#5457d6] bg-[#eeeffc] text-[#5457d6]"
+                  ? "border-brand bg-brand-soft text-brand"
                   : "border-border bg-card text-muted-foreground hover:text-foreground",
               )}
             >
@@ -542,17 +547,17 @@ function Happy8Workbench(): JSX.Element {
                 className={cn(
                   "flex min-h-[64px] flex-col items-center justify-center gap-0.5 rounded-[13px] border-[1.5px] px-2 py-2 transition active:scale-[0.97]",
                   pressed
-                    ? "border-[#5457d6] bg-[#eeeffc] shadow-[0_4px_14px_-6px_rgba(84,87,214,0.45)]"
-                    : "border-border bg-muted/40 hover:border-[#5457d6]/60",
+                    ? "border-brand bg-brand-soft shadow-brand"
+                    : "border-border bg-muted/40 hover:border-brand/60",
                 )}
               >
-                <b className="font-mono text-[22px] font-bold leading-none text-[#5457d6]">
+                <b className="font-mono text-[22px] font-bold leading-none text-brand">
                   {n}
                 </b>
                 <span
                   className={cn(
                     "text-[11.5px] font-semibold",
-                    pressed ? "text-[#5457d6]" : "text-muted-foreground",
+                    pressed ? "text-brand" : "text-muted-foreground",
                   )}
                 >
                   注 · {n * 2} 元
@@ -574,7 +579,7 @@ function Happy8Workbench(): JSX.Element {
             aria-label="机选注数"
             value={selectedCount}
             onChange={(e) => setSelectedCount(Number(e.target.value))}
-            className="min-h-[44px] w-[88px] shrink-0 rounded-xl border border-border bg-background px-2.5 font-mono text-sm font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-[#5457d6]/30"
+            className="min-h-[44px] w-[88px] shrink-0 rounded-xl border border-border bg-background px-2.5 font-mono text-sm font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-brand/30"
           >
             {COUNT_OPTIONS.map((n) => (
               <option key={n} value={n}>
@@ -586,7 +591,7 @@ function Happy8Workbench(): JSX.Element {
             type="button"
             onClick={() => appendBatch(selectedCount)}
             disabled={saveMutation.isPending || draftRows.length >= MAX_HAPPY8_BATCH}
-            className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl bg-gradient-to-br from-[#5457d6] to-[#7a3fe0] px-3 text-sm font-semibold text-white shadow-[0_8px_20px_-6px_rgba(84,87,214,0.5)] transition active:scale-[0.98] disabled:opacity-50"
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl bg-gradient-to-br from-brand to-brand-strong px-3 text-sm font-semibold text-white shadow-brand transition active:scale-[0.98] disabled:opacity-50"
           >
             生成方案
           </button>
@@ -634,7 +639,7 @@ function Happy8Workbench(): JSX.Element {
               setBudgetInput(String(monthlyBudget));
               setBudgetModalOpen(true);
             }}
-            className="min-h-[30px] shrink-0 rounded-lg bg-[#eeeffc] px-2.5 text-[11.5px] font-semibold text-[#5457d6] transition hover:brightness-95"
+            className="min-h-[30px] shrink-0 rounded-lg bg-brand-soft px-2.5 text-[11.5px] font-semibold text-brand transition hover:brightness-95"
           >
             设预算
           </button>
@@ -649,14 +654,14 @@ function Happy8Workbench(): JSX.Element {
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-base font-bold tracking-tight">待保存方案</h2>
           {draftRows.length > 0 && (
-            <span className="rounded-full bg-[#eeeffc] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#5457d6]">
+            <span className="rounded-full bg-brand-soft px-2.5 py-0.5 font-mono text-[11px] font-semibold text-brand">
               {currentIssue ? `第 ${currentIssue} 期` : "期号待确认"}
             </span>
           )}
         </div>
 
         {draftRows.length > 0 && chanceSummary && (
-          <p className="rounded-[10px] border-l-[3px] border-[#5457d6] bg-[#eeeffc] px-3 py-2 text-xs leading-relaxed text-foreground">
+          <p className="rounded-[10px] border-l-[3px] border-brand bg-brand-soft px-3 py-2 text-xs leading-relaxed text-foreground">
             {chanceSummary}
           </p>
         )}
@@ -694,7 +699,7 @@ function Happy8Workbench(): JSX.Element {
                 className="space-y-2 rounded-xl border border-border bg-muted/35 px-3 py-2.5"
               >
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-mono font-bold text-[#5457d6]">
+                  <span className="font-mono font-bold text-brand">
                     第 {idx + 1} 注
                   </span>
                   <div className="flex items-center gap-1">
@@ -738,7 +743,7 @@ function Happy8Workbench(): JSX.Element {
           type="button"
           id="rulesOpen"
           onClick={() => setRulesModalOpen(true)}
-          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-[#5457d6] hover:bg-[#eeeffc]"
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-brand hover:bg-brand-soft"
         >
           <HelpCircle className="h-3.5 w-3.5" aria-hidden />
           选号规则与使用说明
@@ -758,7 +763,7 @@ function Happy8Workbench(): JSX.Element {
             注
           </div>
           <div>
-            <strong className="font-mono text-lg font-bold text-[#5457d6]">
+            <strong className="font-mono text-lg font-bold text-brand">
               {draftCost} 元
             </strong>
           </div>
@@ -768,7 +773,7 @@ function Happy8Workbench(): JSX.Element {
           <button
             type="button"
             onClick={() => appendBatch(selectedCount)}
-            className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#5457d6] to-[#7a3fe0] px-5 text-sm font-semibold text-white shadow-[0_8px_20px_-6px_rgba(84,87,214,0.5)] transition active:scale-[0.98]"
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand to-brand-strong px-5 text-sm font-semibold text-white shadow-brand transition active:scale-[0.98]"
           >
             生成 {selectedCount} 注
           </button>
@@ -777,7 +782,7 @@ function Happy8Workbench(): JSX.Element {
             type="button"
             onClick={() => saveMutation.mutate()}
             disabled={saveMutation.isPending}
-            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-br from-[#5457d6] to-[#7a3fe0] px-5 text-sm font-semibold text-white shadow-[0_8px_20px_-6px_rgba(84,87,214,0.5)] transition active:scale-[0.98] disabled:opacity-50"
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-br from-brand to-brand-strong px-5 text-sm font-semibold text-white shadow-brand transition active:scale-[0.98] disabled:opacity-50"
           >
             <Save className="h-4 w-4" aria-hidden />
             {saveMutation.isPending ? "保存中…" : "保存记录"}
@@ -787,92 +792,106 @@ function Happy8Workbench(): JSX.Element {
 
       {/* 单注 80 球手动微调抽屉 */}
       {editingRowIndex !== null && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
-          <div className="flex max-h-[88dvh] w-full max-w-lg flex-col rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <div>
-                <h3 className="text-base font-bold">
-                  微调第 {editingRowIndex + 1} 注号码
-                </h3>
-                <p className="text-xs text-muted-foreground">
-                  已选 <strong className="font-mono text-[#5457d6]">{editingNumbers.length}</strong> / 10 个（01–80）
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditingRowIndex(null)}
-                aria-label="关闭微调弹窗"
-                className="rounded-lg border border-border p-1.5"
-              >
-                <X className="h-4 w-4" aria-hidden />
-              </button>
+        <Modal
+          onClose={() => setEditingRowIndex(null)}
+          ariaLabel={`微调第 ${editingRowIndex + 1} 注号码`}
+          size="lg"
+          className="p-4"
+        >
+          <div className="flex shrink-0 items-center justify-between border-b border-border pb-3">
+            <div>
+              <h3 className="text-base font-bold">
+                微调第 {editingRowIndex + 1} 注号码
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                已选 <strong className="font-mono text-brand">{editingNumbers.length}</strong> / 10 个（01–80）
+              </p>
             </div>
-
-            <div className="my-3 grid grid-cols-8 gap-1.5 overflow-y-auto pr-1">
-              {HAPPY8_POOL.map((num) => {
-                const selected = editingNumbers.includes(num);
-                return (
-                  <button
-                    key={num}
-                    type="button"
-                    onClick={() => toggleEditBall(num)}
-                    className={cn(
-                      "grid min-h-[38px] place-items-center rounded-lg border font-mono text-xs font-bold transition",
-                      selected
-                        ? "border-[#5457d6] bg-[#5457d6] text-white"
-                        : "border-border bg-background text-foreground",
-                    )}
-                  >
-                    {String(num).padStart(2, "0")}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex gap-2 border-t border-border pt-3">
-              <button
-                type="button"
-                onClick={() => setEditingRowIndex(null)}
-                className="min-h-[40px] flex-1 rounded-lg border border-border text-xs font-medium"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                disabled={editingNumbers.length !== 10}
-                onClick={() => {
-                  const idx = editingRowIndex;
-                  const sorted = [...editingNumbers].sort((a, b) => a - b);
-                  setDraftRows((prev) => prev.map((r, i) => (i === idx ? sorted : r)));
-                  setEditingRowIndex(null);
-                  showToast(`已更新第 ${idx + 1} 注号码`);
-                }}
-                className="min-h-[40px] flex-1 rounded-lg bg-[#5457d6] text-xs font-semibold text-white disabled:opacity-50"
-              >
-                完成微调 ({editingNumbers.length}/10)
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setEditingRowIndex(null)}
+              aria-label="关闭微调弹窗"
+              className="rounded-lg border border-border p-1.5"
+            >
+              <X className="h-4 w-4" aria-hidden />
+            </button>
           </div>
-        </div>
+
+          <div className="my-3 grid min-h-0 flex-1 grid-cols-8 gap-1.5 overflow-y-auto pr-1">
+            {HAPPY8_POOL.map((num) => {
+              const selected = editingNumbers.includes(num);
+              return (
+                <button
+                  key={num}
+                  type="button"
+                  onClick={() => toggleEditBall(num)}
+                  aria-pressed={selected}
+                  className={cn(
+                    "grid min-h-[38px] place-items-center rounded-lg border font-mono text-xs font-bold transition",
+                    selected
+                      ? "border-brand bg-brand text-white"
+                      : "border-border bg-background text-foreground",
+                  )}
+                >
+                  {String(num).padStart(2, "0")}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex shrink-0 gap-2 border-t border-border pt-3">
+            <button
+              type="button"
+              onClick={() => setEditingRowIndex(null)}
+              className="min-h-[40px] flex-1 rounded-lg border border-border text-xs font-medium"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={editingNumbers.length !== 10}
+              onClick={() => {
+                const idx = editingRowIndex;
+                const sorted = [...editingNumbers].sort((a, b) => a - b);
+                setDraftRows((prev) => prev.map((r, i) => (i === idx ? sorted : r)));
+                setEditingRowIndex(null);
+                showToast(`已更新第 ${idx + 1} 注号码`, "success");
+              }}
+              className="min-h-[40px] flex-1 rounded-lg bg-brand text-xs font-semibold text-white disabled:opacity-50"
+            >
+              完成微调 ({editingNumbers.length}/10)
+            </button>
+          </div>
+        </Modal>
       )}
 
       {/* 设预算弹窗 */}
       {budgetModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <Modal
+          onClose={() => setBudgetModalOpen(false)}
+          ariaLabel="月度娱乐预算"
+          variant="center"
+          size="xs"
+          className="p-4"
+        >
           <form
             onSubmit={(e) => {
               e.preventDefault();
               const parsed = Math.round(Number(budgetInput));
               if (!Number.isFinite(parsed) || parsed < 20 || parsed > 10000) {
-                showToast("请输入 20 至 10000 元的预算");
+                showToast("请输入 20 至 10000 元的预算", "error");
                 return;
               }
-              window.localStorage.setItem(BUDGET_STORAGE_KEY, String(parsed));
+              try {
+                window.localStorage.setItem(BUDGET_STORAGE_KEY, String(parsed));
+              } catch {
+                // 受限 WebView 下写入失败时仍保留当前会话内的预算设置
+              }
               setMonthlyBudget(parsed);
               setBudgetModalOpen(false);
-              showToast(`已更新月度预算为 ${parsed} 元`);
+              showToast(`已更新月度预算为 ${parsed} 元`, "success");
             }}
-            className="w-full max-w-xs space-y-3 rounded-2xl bg-card p-4 shadow-2xl"
+            className="space-y-3"
           >
             <h3 className="text-base font-bold">月度娱乐预算</h3>
             <p className="text-xs text-muted-foreground">
@@ -901,65 +920,59 @@ function Happy8Workbench(): JSX.Element {
               </button>
               <button
                 type="submit"
-                className="min-h-[38px] flex-1 rounded-lg bg-[#5457d6] text-xs font-semibold text-white"
+                className="min-h-[38px] flex-1 rounded-lg bg-brand text-xs font-semibold text-white"
               >
                 保存预算
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
 
       {/* 选号规则与使用说明弹窗 */}
       {rulesModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
-          <div className="flex max-h-[85dvh] w-full max-w-lg flex-col rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h3 className="text-base font-bold">选号规则与使用说明</h3>
-              <button
-                type="button"
-                onClick={() => setRulesModalOpen(false)}
-                aria-label="关闭选号规则"
-                className="rounded-lg border border-border p-1.5"
-              >
-                <X className="h-4 w-4" aria-hidden />
-              </button>
-            </div>
-            <div className="my-3 space-y-2.5 overflow-y-auto pr-1 text-xs leading-relaxed text-muted-foreground">
-              <p>
-                每期从 80 个号码中开出 20 个。任意一注固定的 10 个号全中的概率都约为 1 / 8,911,711。
-              </p>
-              <p>
-                同一期从零机选 1–8 注时，各注号码完全错开。9–10 注时用齐 80 个号，每个号最多用两次，每两注最多共用一个号。两种安排都让至少一注十中十的概率达到该注数的上限。
-              </p>
-              <p>
-                在严格保持头奖覆盖上限不变的等价解中，算法会自动优选低撞号风险组合：均摊 1–31 生日号、避开长连号、同尾集中与等差规律图形，并温和避开上期过度重号，以降低中头奖时与他人平分奖池的风险。
-              </p>
-              <p>
-                追加时会参考已载入的同一期记录，兼容时延续最优构造；期号待确认时单独计算本次方案，获取期号后可点「重新优化」重算。
-              </p>
-              <p>
-                10 注共 20 元，最优组合的头奖概率仍约为 1 / 891,171。请以彩票终端实际出票和官方开奖公告为准。
-              </p>
-            </div>
+        <Modal
+          onClose={() => setRulesModalOpen(false)}
+          ariaLabel="选号规则与使用说明"
+          size="lg"
+          className="p-4"
+        >
+          <div className="flex shrink-0 items-center justify-between border-b border-border pb-3">
+            <h3 className="text-base font-bold">选号规则与使用说明</h3>
             <button
               type="button"
               onClick={() => setRulesModalOpen(false)}
-              className="min-h-[40px] w-full rounded-xl bg-[#5457d6] text-xs font-semibold text-white"
+              aria-label="关闭选号规则"
+              className="rounded-lg border border-border p-1.5"
             >
-              知道了
+              <X className="h-4 w-4" aria-hidden />
             </button>
           </div>
-        </div>
-      )}
-
-      {toast && (
-        <div
-          role="status"
-          className="fixed bottom-[calc(132px+env(safe-area-inset-bottom,0px))] left-1/2 z-50 w-max max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-full bg-foreground px-4 py-2 text-center text-xs font-medium text-background shadow-lg md:bottom-24"
-        >
-          {toast}
-        </div>
+          <div className="my-3 min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1 text-xs leading-relaxed text-muted-foreground">
+            <p>
+              每期从 80 个号码中开出 20 个。任意一注固定的 10 个号全中的概率都约为 1 / 8,911,711。
+            </p>
+            <p>
+              同一期从零机选 1–8 注时，各注号码完全错开。9–10 注时用齐 80 个号，每个号最多用两次，每两注最多共用一个号。两种安排都让至少一注十中十的概率达到该注数的上限。
+            </p>
+            <p>
+              在严格保持头奖覆盖上限不变的等价解中，算法会自动优选低撞号风险组合：均摊 1–31 生日号、避开长连号、同尾集中与等差规律图形，并温和避开上期过度重号，以降低中头奖时与他人平分奖池的风险。
+            </p>
+            <p>
+              追加时会参考已载入的同一期记录，兼容时延续最优构造；期号待确认时单独计算本次方案，获取期号后可点「重新优化」重算。
+            </p>
+            <p>
+              10 注共 20 元，最优组合的头奖概率仍约为 1 / 891,171。请以彩票终端实际出票和官方开奖公告为准。
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRulesModalOpen(false)}
+            className="min-h-[40px] w-full shrink-0 rounded-xl bg-brand text-xs font-semibold text-white"
+          >
+            知道了
+          </button>
+        </Modal>
       )}
     </div>
   );

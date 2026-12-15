@@ -44,6 +44,7 @@ import {
   type LlmCandidatePayload,
   type RecommendationOutput,
 } from "@/lib/ipc";
+import { formatError } from "@/lib/errors";
 import { toneLabel } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
@@ -182,7 +183,7 @@ export function RecommendationPanel({
   return (
     <div className="space-y-4 pb-20 md:pb-24">
       {/* 顶部单行期号与近期开奖条 */}
-      <section className="rounded-xl bg-gradient-to-br from-[#2b436c] to-[#4c52c8] p-4 text-white shadow-md">
+      <section className="rounded-xl bg-gradient-to-br from-brand to-brand-strong p-4 text-white shadow-brand">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <span className="text-[11px] font-semibold tracking-wider text-white/75 uppercase">
@@ -447,7 +448,7 @@ export function RecommendationPanel({
 
         {generateMutation.isError && (
           <p className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
-            生成失败：{(generateMutation.error as Error).message}
+            生成失败：{formatError(generateMutation.error)}
           </p>
         )}
       </section>
@@ -484,7 +485,7 @@ export function RecommendationPanel({
 
           {saveMutation.isError && (
             <p className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              保存失败：{(saveMutation.error as Error).message}
+              保存失败：{formatError(saveMutation.error)}
             </p>
           )}
         </section>
@@ -499,13 +500,13 @@ export function RecommendationPanel({
           <>
             <div className="min-w-0 text-xs text-muted-foreground">
               <strong className="font-semibold text-foreground">{activeBudget.label}</strong>
-              <span className="ml-1.5 font-mono text-[#5457d6]">{activeBudget.subLabel}</span>
+              <span className="ml-1.5 font-mono text-brand">{activeBudget.subLabel}</span>
             </div>
             <button
               type="button"
               onClick={() => generateMutation.mutate({ text: effectiveRequest, explore: false })}
               disabled={generateMutation.isPending || saveMutation.isPending}
-              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-br from-[#5457d6] to-[#7a3fe0] px-5 text-sm font-semibold text-white shadow-[0_8px_20px_-6px_rgba(84,87,214,0.5)] disabled:opacity-50"
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-br from-brand to-brand-strong px-5 text-sm font-semibold text-white shadow-brand disabled:opacity-50"
             >
               <Sparkles className="h-4 w-4" aria-hidden />
               {generateMutation.isPending ? "生成中…" : "生成候选"}
@@ -515,7 +516,7 @@ export function RecommendationPanel({
           <>
             <div className="min-w-0 text-xs text-muted-foreground">
               <div>候选已就绪</div>
-              <strong className="font-mono text-base font-bold text-[#5457d6]">
+              <strong className="font-mono text-base font-bold text-brand">
                 {draftProposal.bundle.topCandidate.amount} 元
               </strong>
             </div>
@@ -532,7 +533,7 @@ export function RecommendationPanel({
                 type="button"
                 disabled={saveMutation.isPending}
                 onClick={() => saveMutation.mutate(draftProposal)}
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-gradient-to-br from-[#5457d6] to-[#7a3fe0] px-5 text-sm font-semibold text-white shadow-[0_8px_20px_-6px_rgba(84,87,214,0.5)] disabled:opacity-50"
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-gradient-to-br from-brand to-brand-strong px-5 text-sm font-semibold text-white shadow-brand disabled:opacity-50"
               >
                 <Save className="h-4 w-4" aria-hidden />
                 {saveMutation.isPending ? "保存中…" : "保存记录"}
@@ -665,7 +666,11 @@ function loadPresets(): RequestPreset[] {
 }
 
 function savePresets(presets: RequestPreset[]) {
-  window.localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(presets));
+  try {
+    window.localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(presets));
+  } catch {
+    // 忽略受限 WebView 下的存储写入失败
+  }
 }
 
 function makePresetLabel(text: string): string {

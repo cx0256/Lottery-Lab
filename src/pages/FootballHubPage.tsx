@@ -27,6 +27,10 @@ import {
   jcSavePlan,
   type JcPlanLeg,
 } from "@/lib/ipc";
+import { Modal } from "@/components/ui/Modal";
+import { ErrorState } from "@/components/ui/StateViews";
+import { useToast, type ToastTone } from "@/components/ui/useToast";
+import { formatError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { WorldCupPage } from "@/pages/WorldCupPage";
 
@@ -187,16 +191,13 @@ function parseTabParam(raw: string | null): HubTab {
 export function FootballHubPage(): JSX.Element {
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = parseTabParam(searchParams.get("tab"));
-  const [toast, setToast] = useState("");
+  const { showToast } = useToast();
 
   const switchTab = (next: HubTab) => {
     setSearchParams(next === "matches" ? {} : { tab: next }, { replace: true });
   };
 
-  const say = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast((prev) => (prev === msg ? "" : prev)), 4500);
-  };
+  const say = (msg: string, tone: ToastTone = "info") => showToast(msg, tone);
 
   const feedQuery = useQuery({
     queryKey: ["jc", "feed"],
@@ -257,6 +258,11 @@ export function FootballHubPage(): JSX.Element {
           allMatches={allMatches}
           feedMeta={feedQuery.data ?? null}
           loading={feedQuery.isFetching}
+          errorMessage={
+            feedQuery.isError
+              ? formatError(feedQuery.error, "竞彩赛单加载失败，请检查网络后重试")
+              : null
+          }
           onRefresh={() => feedQuery.refetch()}
           onToast={say}
         />
@@ -274,14 +280,6 @@ export function FootballHubPage(): JSX.Element {
         <WorldCupPage onBack={() => switchTab("matches")} />
       )}
 
-      {toast && (
-        <div
-          role="status"
-          className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-full bg-foreground px-4 py-2 text-xs font-medium text-background shadow-lg md:bottom-6"
-        >
-          {toast}
-        </div>
-      )}
     </div>
   );
 }
@@ -290,14 +288,16 @@ function DailyMatchSelector({
   allMatches,
   feedMeta,
   loading,
+  errorMessage,
   onRefresh,
   onToast,
 }: {
   allMatches: RawMatch[];
   feedMeta: Record<string, unknown> | null;
   loading: boolean;
+  errorMessage: string | null;
   onRefresh: () => void;
-  onToast: (msg: string) => void;
+  onToast: (msg: string, tone?: ToastTone) => void;
 }): JSX.Element {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -396,10 +396,10 @@ function DailyMatchSelector({
       setSelection({});
       setSlipOpen(false);
       queryClient.invalidateQueries({ queryKey: ["jc"] });
-      onToast("竞彩足球方案已保存至账本");
+      onToast("竞彩足球方案已保存至账本", "success");
       navigate(`/records?open=football:${encodeURIComponent(saved.id)}&share=1`);
     },
-    onError: (err) => onToast(String(err)),
+    onError: (err) => onToast(formatError(err), "error"),
   });
 
   const modalMatch = modalMatchId
@@ -466,7 +466,16 @@ function DailyMatchSelector({
           : `${String(feedMeta?.source ?? "中国竞彩网")} · 共 ${allMatches.length} 场在售`}
       </p>
 
-      {visibleMatches.length === 0 ? (
+      {errorMessage && (
+        <ErrorState
+          className="py-4"
+          message={errorMessage}
+          onRetry={onRefresh}
+          retryLabel="重新加载赛单"
+        />
+      )}
+
+      {visibleMatches.length === 0 && !errorMessage ? (
         <div className="rounded-xl border border-dashed border-border bg-card p-6 text-center text-xs text-muted-foreground">
           {loading
             ? "正在直连中国竞彩网拉取实时赛单…"
@@ -583,7 +592,7 @@ function DailyMatchSelector({
 
       {/* 底部 48px 折叠购彩篮胶囊 */}
       {legs.length > 0 && !slipOpen && (
-        <div className="fixed inset-x-3 bottom-[64px] z-30 mx-auto flex h-12 max-w-2xl items-center justify-between gap-2 rounded-full border border-zinc-700 bg-zinc-900 px-3 text-white shadow-xl md:bottom-4">
+        <div className="fixed inset-x-3 bottom-[calc(64px+env(safe-area-inset-bottom,0px))] z-30 mx-auto flex h-12 max-w-2xl items-center justify-between gap-2 rounded-full border border-zinc-700 bg-zinc-900 px-3 text-white shadow-xl md:bottom-4">
           <button
             type="button"
             onClick={() => setSlipOpen(true)}
@@ -610,8 +619,12 @@ function DailyMatchSelector({
 
       {/* 展开的购彩篮底部抽屉 */}
       {legs.length > 0 && slipOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
-          <div className="flex max-h-[82dvh] w-full max-w-lg flex-col rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl">
+        <Modal
+          onClose={() => setSlipOpen(false)}
+          ariaLabel="已选竞彩方案"
+          size="lg"
+          className="max-h-[82dvh] overflow-y-auto p-4"
+        >
             <div className="flex items-center justify-between border-b border-border pb-3">
               <div>
                 <h3 className="text-base font-bold">
@@ -721,14 +734,17 @@ function DailyMatchSelector({
                 {saveMutation.isPending ? "保存中…" : "保存至账本"}
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* 全玩法抽屉 */}
       {modalMatch && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4">
-          <div className="max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl">
+        <Modal
+          onClose={() => setModalMatchId(null)}
+          ariaLabel="全部玩法选择"
+          size="lg"
+          className="max-h-[85dvh] overflow-y-auto p-4"
+        >
             <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-card pb-3">
               <h3 className="text-base font-bold">
                 {modalMatch.homeTeamAbbName} VS {modalMatch.awayTeamAbbName}
@@ -785,8 +801,7 @@ function DailyMatchSelector({
                 </div>
               ))}
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );
@@ -799,7 +814,7 @@ function CloudAiPredictionView({
 }: {
   allMatches: RawMatch[];
   onRefreshFeed: () => void;
-  onToast: (msg: string) => void;
+  onToast: (msg: string, tone?: ToastTone) => void;
 }): JSX.Element {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -878,6 +893,17 @@ function CloudAiPredictionView({
     },
   });
 
+  const activeJobStatus = activeJobQuery.data?.status;
+  useEffect(() => {
+    if (
+      activeJobStatus &&
+      activeJobStatus !== "queued" &&
+      activeJobStatus !== "running"
+    ) {
+      void queryClient.invalidateQueries({ queryKey: ["cloud", "ai-jobs"] });
+    }
+  }, [activeJobStatus, queryClient]);
+
   const createJobMutation = useMutation({
     mutationFn: async () => {
       if (selectedMatchIds.length < 2 || selectedMatchIds.length > 8) {
@@ -903,9 +929,9 @@ function CloudAiPredictionView({
     onSuccess: (job) => {
       setActiveJobId(job.id);
       queryClient.invalidateQueries({ queryKey: ["cloud", "ai-jobs"] });
-      onToast("已提交云端后台队列研究，锁屏或切页也不会中断");
+      onToast("已提交云端后台队列研究，锁屏或切页也不会中断", "success");
     },
-    onError: (err) => onToast(String(err)),
+    onError: (err) => onToast(formatError(err), "error"),
   });
 
   const saveTierMutation = useMutation({
@@ -938,10 +964,10 @@ function CloudAiPredictionView({
     },
     onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: ["jc"] });
-      onToast("已按最新官方 SP 核验并保存至本地与云端账本");
+      onToast("已按最新官方 SP 核验并保存至本地与云端账本", "success");
       navigate(`/records?open=football:${encodeURIComponent(saved.id)}&share=1`);
     },
-    onError: (err) => onToast(String(err)),
+    onError: (err) => onToast(formatError(err), "error"),
   });
 
   if (!connected) {
@@ -1054,7 +1080,7 @@ function CloudAiPredictionView({
                     onChange={(e) => {
                       if (e.target.checked) {
                         if (selectedMatchIds.length >= 8) {
-                          onToast("每次最多选择 8 场比赛");
+                          onToast("每次最多选择 8 场比赛", "error");
                           return;
                         }
                         setSelectedMatchIds((prev) => [...prev, mid]);
@@ -1214,7 +1240,13 @@ function CloudAiPredictionView({
 
       <section className="space-y-2.5 rounded-xl border border-border bg-card p-4 shadow-sm">
         <h3 className="text-sm font-semibold">最近云端 AI 预测记录</h3>
-        {(jobsQuery.data ?? []).length === 0 ? (
+        {jobsQuery.isError ? (
+          <ErrorState
+            className="py-4"
+            message={`预测记录加载失败：${formatError(jobsQuery.error)}`}
+            onRetry={() => jobsQuery.refetch()}
+          />
+        ) : (jobsQuery.data ?? []).length === 0 ? (
           <p className="text-xs text-muted-foreground">暂无云端预测记录</p>
         ) : (
           <div className="space-y-2">

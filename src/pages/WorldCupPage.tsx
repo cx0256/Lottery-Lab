@@ -13,6 +13,8 @@ import {
 import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
+import { Modal } from "@/components/ui/Modal";
+import { formatError } from "@/lib/errors";
 import {
   createWorldCupBudgetPlan,
   fetchPreMatchIntelligence,
@@ -104,7 +106,7 @@ export function WorldCupPage({
       setStatusMessage(result.message);
       refreshAll();
     },
-    onError: (error) => setStatusMessage(String(error)),
+    onError: (error) => setStatusMessage(formatError(error)),
   });
 
   const syncOddsMutation = useMutation({
@@ -113,7 +115,7 @@ export function WorldCupPage({
       setStatusMessage(result.message);
       refreshAll();
     },
-    onError: (error) => setStatusMessage(String(error)),
+    onError: (error) => setStatusMessage(formatError(error)),
   });
 
   const syncReferenceMutation = useMutation({
@@ -122,7 +124,7 @@ export function WorldCupPage({
       setStatusMessage(result.message);
       refreshAll();
     },
-    onError: (error) => setStatusMessage(String(error)),
+    onError: (error) => setStatusMessage(formatError(error)),
   });
 
   const intelligenceMutation = useMutation({
@@ -137,7 +139,7 @@ export function WorldCupPage({
       );
       refreshAll();
     },
-    onError: (error) => setStatusMessage(String(error)),
+    onError: (error) => setStatusMessage(formatError(error)),
   });
 
   const predictionMutation = useMutation({
@@ -150,7 +152,7 @@ export function WorldCupPage({
       setStatusMessage("比赛模拟已生成。");
       refreshAll();
     },
-    onError: (error) => setStatusMessage(String(error)),
+    onError: (error) => setStatusMessage(formatError(error)),
   });
 
   const budgetMutation = useMutation({
@@ -172,7 +174,7 @@ export function WorldCupPage({
       );
       refreshAll();
     },
-    onError: (error) => setStatusMessage(String(error)),
+    onError: (error) => setStatusMessage(formatError(error)),
   });
 
   const busy =
@@ -422,8 +424,12 @@ export function WorldCupPage({
 
       {/* 数据源与队列弹窗 */}
       {sourcesModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
-          <div className="max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-4 shadow-2xl sm:rounded-2xl">
+        <Modal
+          onClose={() => setSourcesModalOpen(false)}
+          ariaLabel="世界杯数据源与任务队列"
+          size="lg"
+          className="max-h-[85dvh] overflow-y-auto p-4"
+        >
             <div className="mb-3 flex items-center justify-between border-b border-border pb-2.5">
               <div>
                 <h3 className="text-base font-bold">世界杯数据源与任务队列</h3>
@@ -463,8 +469,7 @@ export function WorldCupPage({
             </div>
 
             <SourceHealthList items={sourceHealth} />
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

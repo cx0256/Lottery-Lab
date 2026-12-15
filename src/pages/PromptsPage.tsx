@@ -15,6 +15,7 @@ import {
   savePrompts,
   type PromptRecord,
 } from "@/lib/ipc";
+import { formatError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 
 const ROLE_META: Record<string, { label: string; hint: string }> = {
@@ -174,7 +175,7 @@ export function PromptsPage({
           </div>
           {resetMutation.isError && (
             <p className="text-sm text-destructive">
-              恢复失败：{(resetMutation.error as Error).message}
+              恢复失败：{formatError(resetMutation.error)}
             </p>
           )}
         </form>
